@@ -89,6 +89,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/roles', [UserController::class, 'roles']);
     Route::get('/permissions', [UserController::class, 'permissions']);
 
+    Route::get('/dashboard', [SystemController::class, 'dashboard']);
     Route::get('/notifications', [SystemController::class, 'notifications']);
     Route::patch('/notifications/{id}/read', [SystemController::class, 'markNotificationRead']);
     Route::get('/audit-logs', [SystemController::class, 'auditLogs']);

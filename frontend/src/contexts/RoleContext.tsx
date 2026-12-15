@@ -110,9 +110,12 @@ export function RoleProvider({ children }: { children: React.ReactNode }) {
 
   const hasPermission = useCallback(
     (action: string) => {
+      if (authenticatedUser?.permissions && authenticatedUser.role === currentRole) {
+        return authenticatedUser.permissions.includes(action);
+      }
       return rolePermissions[currentRole]?.includes(action) ?? false;
     },
-    [currentRole]
+    [authenticatedUser, currentRole]
   );
 
   return (

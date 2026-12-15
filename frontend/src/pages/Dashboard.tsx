@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   LineChart,
@@ -15,7 +15,9 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts';
+import { isAxiosError } from 'axios';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import StatusBadge from '@/components/StatusBadge';
 import PageHeader from '@/components/PageHeader';
 import {
@@ -27,24 +29,16 @@ import {
   Users,
   TrendingUp,
   AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
-import {
-  getDashboardStats,
-  getTestingTrends,
-  getStatusDistribution,
-  getMaterialDistribution,
-  getApprovalRecords,
-  getCalibrationRecords,
-} from '@/services/mockApi';
-import type {
-  DashboardStats,
-  ChartDataPoint,
-  ApprovalRecord,
-  CalibrationRecord,
-} from '@/types';
+import dashboardService, {
+  type DashboardCalibrationItem,
+  type DashboardPendingApprovalItem,
+} from '@/services/dashboardService';
+import type { DashboardStats, ChartDataPoint } from '@/types';
 import { formatDate } from '@/utils/helpers';
 
-const STATUS_COLORS = ['#3b82f6', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6'];
+const STATUS_COLORS = ['#3b82f6', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#06b6d4'];
 
 const MATERIAL_COLORS: Record<string, string> = {
   fish: '#1a2847',
@@ -68,42 +62,23 @@ const MONTHS_12 = [
 ];
 
 function normalizeTrendsData(raw: ChartDataPoint[]): ChartDataPoint[] {
-  const hasCategories = raw.some(
-    (d) =>
-      d.microbiology !== undefined &&
-      d.chemical !== undefined &&
-      d.physical !== undefined
-  );
-
-  if (hasCategories && raw.length >= 12) {
-    return raw;
-  }
-
   const byMonth = new Map<string, ChartDataPoint>();
   raw.forEach((item) => {
     byMonth.set(String(item.name).slice(0, 3), item);
   });
 
-  const fallbackTotals = [38, 44, 49, 46, 52, 58, 51, 67, 74, 63, 69, 76];
-
-  return MONTHS_12.map((month, idx) => {
+  return MONTHS_12.map((month) => {
     const existing = byMonth.get(month);
-    const baseTotal = existing ? Number(existing.value || 50) : fallbackTotals[idx];
+    const micro = Number(existing?.microbiology ?? 0);
+    const chem = Number(existing?.chemical ?? 0);
+    const phys = Number(existing?.physical ?? 0);
+    const total = existing?.value !== undefined ? Number(existing.value) : micro + chem + phys;
     return {
       name: month,
-      value: baseTotal,
-      microbiology:
-        existing?.microbiology !== undefined
-          ? Number(existing.microbiology)
-          : Math.round(baseTotal * 0.45),
-      chemical:
-        existing?.chemical !== undefined
-          ? Number(existing.chemical)
-          : Math.round(baseTotal * 0.33),
-      physical:
-        existing?.physical !== undefined
-          ? Number(existing.physical)
-          : Math.max(1, baseTotal - Math.round(baseTotal * 0.45) - Math.round(baseTotal * 0.33)),
+      value: total,
+      microbiology: micro,
+      chemical: chem,
+      physical: phys,
     };
   });
 }
@@ -113,76 +88,52 @@ export default function Dashboard() {
   const [testingTrends, setTestingTrends] = useState<ChartDataPoint[]>([]);
   const [statusDistribution, setStatusDistribution] = useState<ChartDataPoint[]>([]);
   const [materialDistribution, setMaterialDistribution] = useState<ChartDataPoint[]>([]);
-  const [pendingApprovals, setPendingApprovals] = useState<ApprovalRecord[]>([]);
-  const [calibrations, setCalibrations] = useState<CalibrationRecord[]>([]);
+  const [pendingApprovals, setPendingApprovals] = useState<DashboardPendingApprovalItem[]>([]);
+  const [calibrations, setCalibrations] = useState<DashboardCalibrationItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let isMounted = true;
-
-    async function loadDashboardData() {
+  const loadDashboardData = useCallback(async (isRefresh = false) => {
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
       setLoading(true);
-      setError(null);
-      try {
-        const [
-          statsRes,
-          trendsRes,
-          statusRes,
-          materialRes,
-          approvalsRes,
-          calibrationsRes,
-        ] = await Promise.all([
-          getDashboardStats(),
-          getTestingTrends(),
-          getStatusDistribution(),
-          getMaterialDistribution(),
-          getApprovalRecords({ perPage: 50 }),
-          getCalibrationRecords(),
-        ]);
-
-        if (!isMounted) return;
-
-        setStats(statsRes);
-        setTestingTrends(normalizeTrendsData(trendsRes));
-        setStatusDistribution(statusRes);
-        setMaterialDistribution(materialRes);
-
-        const pending = approvalsRes.data
-          .filter(
-            (record) =>
-              record.status === 'pending_supervisor' ||
-              record.status === 'pending_manager'
-          )
-          .slice(0, 5);
-        setPendingApprovals(pending);
-
-        const sortedCalibrations = [...calibrationsRes]
-          .sort(
-            (a, b) =>
-              new Date(a.nextDueDate).getTime() -
-              new Date(b.nextDueDate).getTime()
-          )
-          .slice(0, 6);
-        setCalibrations(sortedCalibrations);
-      } catch (err) {
-        if (!isMounted) return;
-        setError(
-          err instanceof Error ? err.message : 'Failed to load dashboard data.'
-        );
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
-      }
     }
+    setError(null);
+    try {
+      const response = await dashboardService.getDashboard();
+      const payload = response.data.data;
 
-    loadDashboardData();
-
-    return () => {
-      isMounted = false;
-    };
+      setStats(payload.stats);
+      setTestingTrends(normalizeTrendsData(payload.testingTrends ?? []));
+      setStatusDistribution(payload.statusDistribution ?? []);
+      setMaterialDistribution(payload.materialDistribution ?? []);
+      setPendingApprovals(payload.pendingApprovals ?? []);
+      setCalibrations(payload.upcomingCalibrations ?? []);
+    } catch (err) {
+      let message = 'Failed to load dashboard data from API.';
+      if (isAxiosError(err)) {
+        const apiMessage = (err.response?.data as { message?: string } | undefined)?.message;
+        if (apiMessage) {
+          message = apiMessage;
+        } else if (!err.response) {
+          message =
+            'Cannot reach backend API server. Make sure Laravel server is running.';
+        }
+      } else if (err instanceof Error) {
+        message = err.message;
+      }
+      setError(message);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadDashboardData();
+  }, [loadDashboardData]);
 
   if (loading) {
     return (
@@ -206,9 +157,21 @@ export default function Dashboard() {
           description="Overview of seafood testing operations, sample workflows, and equipment status"
         />
         <Card>
-          <CardContent className="p-6 flex items-center gap-3 text-destructive">
-            <AlertTriangle className="h-5 w-5" />
-            <span>{error}</span>
+          <CardContent className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-destructive">
+            <div className="flex items-center gap-3 min-w-0">
+              <AlertTriangle className="h-5 w-5 shrink-0" />
+              <span className="text-sm break-words">{error}</span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => loadDashboardData()}
+              className="shrink-0"
+            >
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Retry
+            </Button>
           </CardContent>
         </Card>
       </div>
@@ -273,30 +236,43 @@ export default function Dashboard() {
   ];
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Laboratory Dashboard"
-        description="Real-time overview of seafood testing operations, approvals, and instrument calibration"
-      />
+    <div className="space-y-5 sm:space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <PageHeader
+          title="Laboratory Dashboard"
+          description="Real-time overview of seafood testing operations, approvals, and instrument calibration"
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => loadDashboardData(true)}
+          disabled={refreshing}
+          className="self-start sm:self-auto shrink-0"
+        >
+          <RefreshCw className={`h-4 w-4 mr-2 ${refreshing ? 'animate-spin' : ''}`} />
+          {refreshing ? 'Refreshing...' : 'Refresh'}
+        </Button>
+      </div>
 
       {/* a) Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
         {summaryCards.map((card) => {
           const IconComponent = card.icon;
           return (
-            <Card key={card.label} className="hover:shadow-md transition-shadow">
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between mb-3">
+            <Card key={card.label} className="hover:shadow-md transition-shadow min-w-0">
+              <CardContent className="p-4 sm:p-5">
+                <div className="flex items-center justify-between mb-2.5 sm:mb-3">
                   <div
-                    className={`h-10 w-10 rounded-full flex items-center justify-center ${card.circleBg}`}
+                    className={`h-9 w-9 sm:h-10 sm:w-10 rounded-full flex items-center justify-center shrink-0 ${card.circleBg}`}
                   >
-                    <IconComponent className={`h-5 w-5 ${card.iconColor}`} />
+                    <IconComponent className={`h-4 w-4 sm:h-5 sm:w-5 ${card.iconColor}`} />
                   </div>
                 </div>
-                <div className="text-3xl font-bold tracking-tight text-gray-900">
+                <div className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-900">
                   {card.value}
                 </div>
-                <p className="text-sm font-medium text-muted-foreground mt-1">
+                <p className="text-xs sm:text-sm font-medium text-muted-foreground mt-1 line-clamp-2">
                   {card.label}
                 </p>
                 <div
@@ -309,7 +285,7 @@ export default function Dashboard() {
                   ) : (
                     <TrendingUp className="h-3.5 w-3.5 shrink-0" />
                   )}
-                  <span>{card.trend}</span>
+                  <span className="truncate">{card.trend}</span>
                 </div>
               </CardContent>
             </Card>
@@ -318,26 +294,26 @@ export default function Dashboard() {
       </div>
 
       {/* b) Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
         {/* Testing Trends LineChart */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base font-semibold">
+        <Card className="min-w-0">
+          <CardHeader className="pb-2 sm:pb-4">
+            <CardTitle className="text-sm sm:text-base font-semibold">
               Testing Trends (12 Months)
             </CardTitle>
           </CardHeader>
-          <CardContent>
-            <div className="h-80 w-full">
+          <CardContent className="px-2 sm:px-6">
+            <div className="h-64 sm:h-72 lg:h-80 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart
                   data={testingTrends}
-                  margin={{ top: 5, right: 20, left: 0, bottom: 5 }}
+                  margin={{ top: 5, right: 12, left: -12, bottom: 5 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                  <YAxis tick={{ fontSize: 12 }} />
+                  <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                   <Tooltip />
-                  <Legend />
+                  <Legend wrapperStyle={{ fontSize: '12px' }} />
                   <Line
                     type="monotone"
                     dataKey="microbiology"
@@ -372,93 +348,102 @@ export default function Dashboard() {
         </Card>
 
         {/* Testing Status Distribution PieChart */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base font-semibold">
+        <Card className="min-w-0">
+          <CardHeader className="pb-2 sm:pb-4">
+            <CardTitle className="text-sm sm:text-base font-semibold">
               Testing Status Distribution
             </CardTitle>
           </CardHeader>
-          <CardContent>
-            <div className="h-80 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={statusDistribution}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={105}
-                    innerRadius={55}
-                    paddingAngle={3}
-                    label={({ name, percent }) =>
-                      `${name} (${((percent ?? 0) * 100).toFixed(0)}%)`
-                    }
-                  >
-                    {statusDistribution.map((entry, index) => (
-                      <Cell
-                        key={`status-cell-${entry.name}`}
-                        fill={STATUS_COLORS[index % STATUS_COLORS.length]}
-                      />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
+          <CardContent className="px-2 sm:px-6">
+            {statusDistribution.length === 0 ? (
+              <div className="h-64 sm:h-72 lg:h-80 flex items-center justify-center text-sm text-muted-foreground">
+                No sample status data available.
+              </div>
+            ) : (
+              <div className="h-64 sm:h-72 lg:h-80 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={statusDistribution}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="46%"
+                      outerRadius="72%"
+                      innerRadius="42%"
+                      paddingAngle={3}
+                    >
+                      {statusDistribution.map((entry, index) => (
+                        <Cell
+                          key={`status-cell-${entry.name}`}
+                          fill={STATUS_COLORS[index % STATUS_COLORS.length]}
+                        />
+                      ))}
+                    </Pie>
+                    <Tooltip />
+                    <Legend wrapperStyle={{ fontSize: '12px' }} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>
 
       {/* c) Material Distribution BarChart */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base font-semibold">
+      <Card className="min-w-0">
+        <CardHeader className="pb-2 sm:pb-4">
+          <CardTitle className="text-sm sm:text-base font-semibold">
             Sample Material Distribution
           </CardTitle>
         </CardHeader>
-        <CardContent>
-          <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={materialDistribution}
-                margin={{ top: 5, right: 20, left: 0, bottom: 5 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
-                <Tooltip />
-                <Bar dataKey="value" name="Samples" radius={[6, 6, 0, 0]} maxBarSize={72}>
-                  {materialDistribution.map((entry) => {
-                    const key = String(
-                      entry.materialType || entry.name
-                    ).toLowerCase();
-                    return (
-                      <Cell
-                        key={`material-cell-${entry.name}`}
-                        fill={MATERIAL_COLORS[key] || '#1a2847'}
-                      />
-                    );
-                  })}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+        <CardContent className="px-2 sm:px-6">
+          {materialDistribution.length === 0 ? (
+            <div className="h-52 sm:h-56 flex items-center justify-center text-sm text-muted-foreground">
+              No material distribution data available.
+            </div>
+          ) : (
+            <div className="h-52 sm:h-56 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={materialDistribution}
+                  margin={{ top: 5, right: 12, left: -12, bottom: 5 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="name" tick={{ fontSize: 12 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
+                  <Tooltip />
+                  <Bar dataKey="value" name="Samples" radius={[6, 6, 0, 0]} maxBarSize={72}>
+                    {materialDistribution.map((entry) => {
+                      const key = String(
+                        entry.materialType || entry.name
+                      ).toLowerCase();
+                      return (
+                        <Cell
+                          key={`material-cell-${entry.name}`}
+                          fill={MATERIAL_COLORS[key] || '#1a2847'}
+                        />
+                      );
+                    })}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </CardContent>
       </Card>
 
       {/* d) Bottom Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
         {/* Pending Approvals Table (Top 5) */}
-        <Card>
+        <Card className="min-w-0">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-            <CardTitle className="text-base font-semibold">
+            <CardTitle className="text-sm sm:text-base font-semibold">
               Pending Approvals
             </CardTitle>
             <Link
               to="/approvals"
-              className="text-xs font-medium text-primary hover:underline"
+              className="text-xs font-medium text-primary hover:underline shrink-0"
             >
               View all
             </Link>
@@ -469,56 +454,88 @@ export default function Dashboard() {
                 No pending approvals at the moment.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b text-left text-muted-foreground">
-                      <th className="pb-2 font-medium">Sample Code</th>
-                      <th className="pb-2 font-medium">Test</th>
-                      <th className="pb-2 font-medium">Result</th>
-                      <th className="pb-2 font-medium">Status</th>
-                      <th className="pb-2 font-medium text-right">Date</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {pendingApprovals.map((item) => (
-                      <tr key={item.id} className="hover:bg-muted/40">
-                        <td className="py-2.5 font-mono text-xs font-medium">
-                          <Link
-                            to={`/approvals/${item.id}`}
-                            className="text-primary hover:underline"
-                          >
-                            {item.sampleCode}
-                          </Link>
-                        </td>
-                        <td className="py-2.5 pr-2">{item.testParameter}</td>
-                        <td className="py-2.5 pr-2">
-                          <StatusBadge status={item.result} />
-                        </td>
-                        <td className="py-2.5 pr-2">
-                          <StatusBadge status={item.status} />
-                        </td>
-                        <td className="py-2.5 text-right whitespace-nowrap text-muted-foreground text-xs">
+              <>
+                {/* Mobile card view */}
+                <div className="space-y-3 sm:hidden">
+                  {pendingApprovals.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-lg border p-3 space-y-2 text-sm"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <Link
+                          to={`/approvals/${item.id}`}
+                          className="font-mono text-xs font-semibold text-primary hover:underline"
+                        >
+                          {item.sampleCode}
+                        </Link>
+                        <span className="text-xs text-muted-foreground">
                           {formatDate(item.submittedAt)}
-                        </td>
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium text-gray-900">
+                        {item.testParameter}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge status={item.result} />
+                        <StatusBadge status={item.status} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop/tablet table view */}
+                <div className="hidden sm:block overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b text-left text-muted-foreground">
+                        <th className="pb-2 font-medium">Sample Code</th>
+                        <th className="pb-2 font-medium">Test</th>
+                        <th className="pb-2 font-medium">Result</th>
+                        <th className="pb-2 font-medium">Status</th>
+                        <th className="pb-2 font-medium text-right">Date</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y">
+                      {pendingApprovals.map((item) => (
+                        <tr key={item.id} className="hover:bg-muted/40">
+                          <td className="py-2.5 pr-2 font-mono text-xs font-medium whitespace-nowrap">
+                            <Link
+                              to={`/approvals/${item.id}`}
+                              className="text-primary hover:underline"
+                            >
+                              {item.sampleCode}
+                            </Link>
+                          </td>
+                          <td className="py-2.5 pr-2">{item.testParameter}</td>
+                          <td className="py-2.5 pr-2">
+                            <StatusBadge status={item.result} />
+                          </td>
+                          <td className="py-2.5 pr-2">
+                            <StatusBadge status={item.status} />
+                          </td>
+                          <td className="py-2.5 text-right whitespace-nowrap text-muted-foreground text-xs">
+                            {formatDate(item.submittedAt)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </CardContent>
         </Card>
 
         {/* Upcoming Calibrations List */}
-        <Card>
+        <Card className="min-w-0">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-            <CardTitle className="text-base font-semibold">
+            <CardTitle className="text-sm sm:text-base font-semibold">
               Upcoming Calibrations
             </CardTitle>
             <Link
               to="/equipment/calibration"
-              className="text-xs font-medium text-primary hover:underline"
+              className="text-xs font-medium text-primary hover:underline shrink-0"
             >
               Manage
             </Link>
@@ -533,9 +550,9 @@ export default function Dashboard() {
                 {calibrations.map((cal) => (
                   <div
                     key={cal.id}
-                    className="flex items-center justify-between py-2.5 gap-3"
+                    className="flex flex-wrap sm:flex-nowrap items-center justify-between py-2.5 gap-2 sm:gap-3"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <Link
                         to={`/equipment/${cal.equipmentId}`}
                         className="text-sm font-medium text-gray-900 hover:text-primary hover:underline truncate block"
@@ -546,7 +563,9 @@ export default function Dashboard() {
                         Next Due: {formatDate(cal.nextDueDate)}
                       </p>
                     </div>
-                    <StatusBadge status={cal.status} />
+                    <div className="shrink-0">
+                      <StatusBadge status={cal.status} />
+                    </div>
                   </div>
                 ))}
               </div>

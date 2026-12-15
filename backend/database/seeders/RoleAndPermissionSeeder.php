@@ -92,6 +92,16 @@ class RoleAndPermissionSeeder extends Seeder
                     'roles.manage', 'master_data.manage', 'audit.view',
                 ],
             ],
+            Role::VIEWER => [
+                'display_name' => 'Viewer',
+                'description' => 'Read-only laboratory visibility across samples, test results, equipment, and reports.',
+                'permissions' => [
+                    'samples.view',
+                    'testing.view',
+                    'equipment.view',
+                    'reports.view',
+                ],
+            ],
         ];
 
         foreach ($roles as $roleName => $config) {

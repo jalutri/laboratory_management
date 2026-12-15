@@ -6,21 +6,164 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\AuditLogResource;
 use App\Models\AuditLog;
 use App\Models\Department;
+use App\Models\Equipment;
 use App\Models\EquipmentCategory;
 use App\Models\MaterialType;
 use App\Models\Product;
+use App\Models\Role;
+use App\Models\Sample;
 use App\Models\Specification;
 use App\Models\Supplier;
 use App\Models\TestCategory;
 use App\Models\TestMethod;
 use App\Models\TestParameter;
+use App\Models\TestRequestParameter;
+use App\Models\TestResult;
 use App\Models\Unit;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
 class SystemController extends Controller
 {
+    public function dashboard(): JsonResponse
+    {
+        $totalSamples = Sample::count();
+        $pendingTests = TestRequestParameter::whereIn('status', ['pending', 'in_progress'])->count();
+        $pendingApprovalsCount = TestResult::whereIn('status', [
+            TestResult::STATUS_PENDING_SUPERVISOR,
+            TestResult::STATUS_PENDING_MANAGER,
+        ])->count();
+        $completedToday = TestResult::whereDate('updated_at', now()->toDateString())
+            ->where('status', TestResult::STATUS_APPROVED)
+            ->count();
+        $equipmentDueCalibration = Equipment::whereIn('calibration_status', ['due_soon', 'overdue'])->count();
+        $activeAnalysts = User::whereHas('role', fn ($q) => $q->where('name', Role::ANALYST))
+            ->where('is_active', true)
+            ->count();
+
+        // Testing trends for the 12 months of the current year
+        $months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        $trendBuckets = [];
+        foreach ($months as $idx => $label) {
+            $trendBuckets[$idx + 1] = [
+                'name' => $label,
+                'value' => 0,
+                'microbiology' => 0,
+                'chemical' => 0,
+                'physical' => 0,
+            ];
+        }
+
+        $yearResults = TestResult::with('testParameter.category')
+            ->whereYear('created_at', now()->year)
+            ->get(['id', 'test_parameter_id', 'tested_at', 'created_at']);
+
+        foreach ($yearResults as $result) {
+            $date = $result->tested_at ?? $result->created_at;
+            if (! $date || $date->year !== now()->year) {
+                continue;
+            }
+            $monthNum = $date->month;
+            $catCode = strtolower($result->testParameter?->category?->code ?? '');
+            $trendBuckets[$monthNum]['value']++;
+            if (in_array($catCode, ['microbiology', 'chemical', 'physical'], true)) {
+                $trendBuckets[$monthNum][$catCode]++;
+            }
+        }
+
+        // Sample status distribution
+        $statusLabels = [
+            'registered' => 'Registered',
+            'in_testing' => 'In Testing',
+            'pending_review' => 'Pending Review',
+            'approved' => 'Approved',
+            'rejected' => 'Rejected',
+            'retesting' => 'Retesting',
+        ];
+        $statusCounts = Sample::selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $statusDistribution = [];
+        foreach ($statusCounts as $statusKey => $count) {
+            $statusDistribution[] = [
+                'name' => $statusLabels[$statusKey] ?? ucfirst(str_replace('_', ' ', (string) $statusKey)),
+                'value' => (int) $count,
+                'status' => $statusKey,
+            ];
+        }
+
+        // Material type distribution
+        $materialDistribution = MaterialType::withCount('samples')
+            ->where('is_active', true)
+            ->get()
+            ->map(fn (MaterialType $mt) => [
+                'name' => $mt->name,
+                'value' => (int) $mt->samples_count,
+                'materialType' => strtolower($mt->code),
+            ])
+            ->values();
+
+        // Top 5 pending approvals
+        $pendingApprovals = TestResult::with(['sample', 'testParameter'])
+            ->whereIn('status', [
+                TestResult::STATUS_PENDING_SUPERVISOR,
+                TestResult::STATUS_PENDING_MANAGER,
+            ])
+            ->orderByDesc('tested_at')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get()
+            ->map(fn (TestResult $tr) => [
+                'id' => (string) $tr->id,
+                'testResultId' => (string) $tr->id,
+                'sampleCode' => $tr->sample?->sample_code ?? '-',
+                'testParameter' => $tr->testParameter?->name ?? '-',
+                'result' => $tr->evaluation ?? 'pass',
+                'status' => $tr->status === TestResult::STATUS_PENDING_SUPERVISOR
+                    ? 'pending_supervisor'
+                    : 'pending_manager',
+                'submittedAt' => ($tr->tested_at ?? $tr->created_at)?->toIso8601String(),
+            ])
+            ->values();
+
+        // Top 6 upcoming calibrations
+        $upcomingCalibrations = Equipment::whereNotNull('next_calibration_date')
+            ->orderBy('next_calibration_date')
+            ->limit(6)
+            ->get()
+            ->map(fn (Equipment $eq) => [
+                'id' => (string) $eq->id,
+                'equipmentId' => (string) $eq->id,
+                'equipmentName' => $eq->name,
+                'nextDueDate' => $eq->next_calibration_date?->toDateString(),
+                'status' => $eq->calibration_status ?? 'valid',
+            ])
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Dashboard summary retrieved.',
+            'data' => [
+                'stats' => [
+                    'totalSamples' => $totalSamples,
+                    'pendingTests' => $pendingTests,
+                    'pendingApprovals' => $pendingApprovalsCount,
+                    'completedToday' => $completedToday,
+                    'equipmentDueCalibration' => $equipmentDueCalibration,
+                    'activeAnalysts' => $activeAnalysts,
+                ],
+                'testingTrends' => array_values($trendBuckets),
+                'statusDistribution' => $statusDistribution,
+                'materialDistribution' => $materialDistribution,
+                'pendingApprovals' => $pendingApprovals,
+                'upcomingCalibrations' => $upcomingCalibrations,
+            ],
+        ]);
+    }
+
     public function notifications(Request $request): JsonResponse
     {
         $notifications = $request->user()->notifications()->latest()->paginate(20);

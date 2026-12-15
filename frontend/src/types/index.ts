@@ -43,10 +43,13 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  employeeCode?: string;
   role: UserRole;
+  roleDisplayName?: string;
   department: string;
   avatar?: string;
   isActive: boolean;
+  permissions?: string[];
   createdAt: string;
 }
 

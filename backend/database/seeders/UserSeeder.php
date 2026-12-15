@@ -46,6 +46,14 @@ class UserSeeder extends Seeder
                 'role_id' => $roles[Role::ADMIN],
                 'is_active' => true,
             ],
+            [
+                'name' => 'Rina Kusuma',
+                'email' => 'rina.k@bmi.co.id',
+                'employee_code' => 'BMI-MGT-001',
+                'department' => 'Management',
+                'role_id' => $roles[Role::VIEWER],
+                'is_active' => true,
+            ],
         ];
 
         foreach ($users as $userData) {

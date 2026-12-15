@@ -2,15 +2,21 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
-  Building2,
   Check,
+  Eye,
+  EyeOff,
   FlaskConical,
   Loader2,
+  Lock,
+  LogIn,
+  Mail,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { MOCK_LIMS_USERS } from '@/services/ssoService';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import type { UserRole } from '@/types';
 
@@ -39,13 +45,16 @@ export default function Login() {
     sessionStatus,
     isAuthenticating,
     authError,
-    signInWithCompanyAccount,
+    loginWithCredentials,
     clearAuthError,
   } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [selectedRole, setSelectedRole] = useState<UserRole>('analyst');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [selectedRole, setSelectedRole] = useState<UserRole | null>(null);
 
   const fromPath =
     (location.state as { from?: string; expired?: boolean } | null)?.from || '/dashboard';
@@ -59,14 +68,21 @@ export default function Login() {
     }
   }, [isAuthenticated, fromPath, navigate]);
 
-  const handleCompanySignIn = async (roleToUse: UserRole = selectedRole) => {
-    const result = await signInWithCompanyAccount({
-      protocol: 'oidc',
-      targetRole: roleToUse,
-    });
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || !password) return;
+    const result = await loginWithCredentials(email, password);
     if (result.success) {
       navigate(fromPath, { replace: true });
     }
+  };
+
+  const handleQuickFill = (role: UserRole) => {
+    const demoUser = MOCK_LIMS_USERS[role];
+    setSelectedRole(role);
+    setEmail(demoUser.email);
+    setPassword('Password123!');
+    if (authError) clearAuthError();
   };
 
   return (
@@ -83,12 +99,12 @@ export default function Login() {
           </p>
         </div>
 
-        {/* Main SSO Login Card */}
+        {/* Main Login Card */}
         <Card className="border-0 shadow-2xl">
           <CardHeader className="space-y-1 text-center pb-4">
-            <CardTitle className="text-xl text-navy-800">Corporate Sign-In</CardTitle>
+            <CardTitle className="text-xl text-navy-800">Sign In</CardTitle>
             <CardDescription>
-              Access LIMS using your PT Bumi Menara Internusa corporate account
+              Enter your LIMS email and password to access your account
             </CardDescription>
           </CardHeader>
 
@@ -107,7 +123,7 @@ export default function Login() {
                   </p>
                   <p className="text-xs mt-0.5 text-red-700">
                     {authError ||
-                      'Your session has expired. Please sign in again with your company account.'}
+                      'Your session has expired. Please sign in again.'}
                   </p>
                 </div>
                 {authError && (
@@ -122,12 +138,90 @@ export default function Login() {
               </div>
             )}
 
-            {/* Account Selection by Role (Dummy SSO Accounts) */}
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-muted-foreground">
-                Select Company Account (SSO)
-              </p>
-              <div className="space-y-2">
+            {/* Email & Password Form */}
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="email" className="text-xs font-medium text-gray-700">
+                  Email Address
+                </Label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    id="email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    placeholder="name@bmi.co.id"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      setSelectedRole(null);
+                    }}
+                    disabled={isAuthenticating}
+                    className="pl-9"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="password" className="text-xs font-medium text-gray-700">
+                  Password
+                </Label>
+                <div className="relative">
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    id="password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    disabled={isAuthenticating}
+                    className="pl-9 pr-9"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-gray-700"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <Button
+                type="submit"
+                size="lg"
+                disabled={isAuthenticating || !email.trim() || !password}
+                className="w-full bg-navy-800 hover:bg-navy-700 text-white h-11 text-sm font-semibold shadow-sm"
+              >
+                {isAuthenticating ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Signing in...
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="mr-2 h-4 w-4 text-teal-400" />
+                    Sign In
+                  </>
+                )}
+              </Button>
+            </form>
+
+            {/* Quick-Fill Demo Accounts */}
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Demo Accounts (click to auto-fill)
+                </p>
+                <span className="text-[11px] text-muted-foreground">
+                  Password: <code className="font-mono text-gray-700">Password123!</code>
+                </span>
+              </div>
+              <div className="space-y-1.5">
                 {ROLE_OPTIONS.map((roleOpt) => {
                   const user = MOCK_LIMS_USERS[roleOpt.value];
                   const isSelected = selectedRole === roleOpt.value;
@@ -136,18 +230,18 @@ export default function Login() {
                       key={roleOpt.value}
                       type="button"
                       disabled={isAuthenticating}
-                      onClick={() => setSelectedRole(roleOpt.value)}
+                      onClick={() => handleQuickFill(roleOpt.value)}
                       className={cn(
-                        'w-full flex items-center justify-between gap-3 rounded-lg border p-2.5 text-left transition-all',
+                        'w-full flex items-center justify-between gap-3 rounded-lg border p-2 text-left transition-all',
                         isSelected
                           ? 'border-teal-500 bg-teal-50/60 ring-1 ring-teal-500/30'
                           : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
                       )}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <div
                           className={cn(
-                            'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
+                            'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
                             isSelected
                               ? 'bg-navy-800 text-white'
                               : 'bg-slate-100 text-navy-800'
@@ -157,14 +251,14 @@ export default function Login() {
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium text-gray-900 truncate">
+                            <span className="text-xs font-medium text-gray-900 truncate">
                               {user.name}
                             </span>
                             <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-navy-50 text-navy-700 border border-navy-200/70">
                               {roleOpt.label}
                             </span>
                           </div>
-                          <p className="text-xs text-muted-foreground truncate">
+                          <p className="text-[11px] text-muted-foreground truncate">
                             {user.email} • {roleOpt.scope}
                           </p>
                         </div>
@@ -177,27 +271,6 @@ export default function Login() {
                 })}
               </div>
             </div>
-
-            {/* Primary Enterprise SSO Action */}
-            <Button
-              type="button"
-              size="lg"
-              onClick={() => handleCompanySignIn(selectedRole)}
-              disabled={isAuthenticating}
-              className="w-full bg-navy-800 hover:bg-navy-700 text-white h-11 text-sm font-semibold shadow-sm"
-            >
-              {isAuthenticating ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Signing in as {MOCK_LIMS_USERS[selectedRole].name}...
-                </>
-              ) : (
-                <>
-                  <Building2 className="mr-2 h-4 w-4 text-teal-400" />
-                  Sign in with Company Account
-                </>
-              )}
-            </Button>
           </CardContent>
         </Card>
       </div>

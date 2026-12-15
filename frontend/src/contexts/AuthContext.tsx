@@ -1,4 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { isAxiosError } from 'axios';
+import authService from '@/services/authService';
 import { simulatedSsoAdapter } from '@/services/ssoService';
 import type {
   SessionStatus,
@@ -32,6 +34,10 @@ interface AuthContextType {
   authMode: 'simulated' | 'enterprise';
   isAuthenticating: boolean;
   authError: string | null;
+  loginWithCredentials: (
+    email: string,
+    password: string
+  ) => Promise<{ success: boolean; errorMessage?: string }>;
   signInWithCompanyAccount: (options?: SignInOptions) => Promise<SsoAuthResult>;
   logout: () => Promise<void>;
   simulateSessionExpiration: () => void;
@@ -73,6 +79,55 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  // Validate existing Sanctum token with backend /auth/me on mount
+  useEffect(() => {
+    const token = localStorage.getItem('auth_token');
+    if (!token) return;
+
+    let active = true;
+    authService
+      .me()
+      .then((res) => {
+        if (!active || !res.data?.data) return;
+        const user = res.data.data;
+        const identity: SsoIdentityClaims = {
+          subject: `lims-${user.id}`,
+          email: user.email,
+          displayName: user.name,
+          department: user.department,
+          protocol: 'oauth2',
+          authenticatedAt: new Date().toISOString(),
+        };
+        const expiresAt =
+          loadStoredSession()?.expiresAt ??
+          new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
+
+        sessionStorage.setItem(
+          SESSION_STORAGE_KEY,
+          JSON.stringify({ user, identity, expiresAt } satisfies StoredSession)
+        );
+        setAuthenticatedUser(user);
+        setSsoIdentity(identity);
+        setSessionExpiresAt(expiresAt);
+        setSessionStatus('authenticated');
+      })
+      .catch((err) => {
+        if (!active) return;
+        if (isAxiosError(err) && err.response?.status === 401) {
+          localStorage.removeItem('auth_token');
+          sessionStorage.removeItem(SESSION_STORAGE_KEY);
+          setAuthenticatedUser(null);
+          setSsoIdentity(null);
+          setSessionExpiresAt(null);
+          setSessionStatus('unauthenticated');
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Periodically check session expiration while authenticated
   useEffect(() => {
     if (sessionStatus !== 'authenticated' || !sessionExpiresAt) return;
@@ -91,6 +146,59 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const interval = setInterval(checkExpiry, 15000);
     return () => clearInterval(interval);
   }, [sessionStatus, sessionExpiresAt]);
+
+  const loginWithCredentials = useCallback(async (email: string, password: string) => {
+    setIsAuthenticating(true);
+    setAuthError(null);
+    try {
+      const response = await authService.login({ email: email.trim(), password });
+      const { user, token } = response.data.data;
+
+      localStorage.setItem('auth_token', token);
+
+      const identity: SsoIdentityClaims = {
+        subject: `lims-${user.id}`,
+        email: user.email,
+        displayName: user.name,
+        department: user.department,
+        protocol: 'oauth2',
+        authenticatedAt: new Date().toISOString(),
+      };
+      const expiresAt = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
+
+      const stored: StoredSession = { user, identity, expiresAt };
+      sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(stored));
+
+      setAuthenticatedUser(user);
+      setSsoIdentity(identity);
+      setSessionExpiresAt(expiresAt);
+      setSessionStatus('authenticated');
+
+      return { success: true };
+    } catch (err) {
+      let errorMessage = 'Login failed. Please check your email and password.';
+      if (isAxiosError(err)) {
+        const data = err.response?.data as
+          | { message?: string; errors?: Record<string, string[]> }
+          | undefined;
+        if (data?.errors) {
+          const firstFieldError = Object.values(data.errors).flat()[0];
+          if (firstFieldError) errorMessage = firstFieldError;
+        } else if (data?.message) {
+          errorMessage = data.message;
+        } else if (!err.response) {
+          errorMessage =
+            'Cannot reach backend API server. Make sure Laravel server is running at ' +
+            (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api');
+        }
+      }
+      setSessionStatus('unauthenticated');
+      setAuthError(errorMessage);
+      return { success: false, errorMessage };
+    } finally {
+      setIsAuthenticating(false);
+    }
+  }, []);
 
   const signInWithCompanyAccount = useCallback(async (options?: SignInOptions) => {
     setIsAuthenticating(true);
@@ -122,7 +230,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    await simulatedSsoAdapter.logout();
+    const token = localStorage.getItem('auth_token');
+    if (token) {
+      await authService.logout().catch(() => {});
+      localStorage.removeItem('auth_token');
+    } else {
+      await simulatedSsoAdapter.logout();
+    }
     sessionStorage.removeItem(SESSION_STORAGE_KEY);
     setAuthenticatedUser(null);
     setSsoIdentity(null);
@@ -132,12 +246,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const simulateSessionExpiration = useCallback(() => {
+    localStorage.removeItem('auth_token');
     sessionStorage.removeItem(SESSION_STORAGE_KEY);
     setAuthenticatedUser(null);
     setSsoIdentity(null);
     setSessionExpiresAt(null);
     setSessionStatus('expired');
-    setAuthError('Your SSO session has expired. Please sign in again with your company account.');
+    setAuthError('Your session has expired. Please sign in again.');
   }, []);
 
   const clearAuthError = useCallback(() => {
@@ -155,6 +270,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authMode: simulatedSsoAdapter.mode,
         isAuthenticating,
         authError,
+        loginWithCredentials,
         signInWithCompanyAccount,
         logout,
         simulateSessionExpiration,
