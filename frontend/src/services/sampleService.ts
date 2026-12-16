@@ -30,10 +30,8 @@ export interface ApiSample {
   productionDate?: string | null;
   expiryDate?: string | null;
   receivedDate: string;
-  receivedTime?: string | null;
   quantity: number;
   unit: string;
-  sampleCondition?: string | null;
   priority: Priority;
   requestedTestCategories: TestCategory[];
   status: SampleStatus;

@@ -27,9 +27,11 @@ class TestResultController extends Controller
         $this->authorize('viewAny', TestResult::class);
 
         $query = TestResult::with([
-            'sample',
+            'sample.product',
+            'sample.materialType',
             'testParameter.category',
             'testMethod',
+            'specification',
             'equipment',
             'analyst',
             'approvals.reviewer',
@@ -37,6 +39,15 @@ class TestResultController extends Controller
             ->when($request->filled('sample_id'), fn ($q) => $q->where('sample_id', $request->integer('sample_id')))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
             ->when($request->filled('category'), fn ($q) => $q->whereHas('testParameter.category', fn ($cq) => $cq->where('code', $request->string('category'))))
+            ->when($request->filled('search'), function ($q) use ($request) {
+                $s = $request->string('search');
+                $q->where(function ($sub) use ($s) {
+                    $sub->whereHas('sample', fn ($sq) => $sq->where('sample_code', 'like', "%{$s}%")
+                        ->orWhereHas('product', fn ($pq) => $pq->where('name', 'like', "%{$s}%")))
+                        ->orWhereHas('testParameter', fn ($tpq) => $tpq->where('name', 'like', "%{$s}%"))
+                        ->orWhereHas('analyst', fn ($aq) => $aq->where('name', 'like', "%{$s}%"));
+                });
+            })
             ->latest('id');
 
         $paginated = $query->paginate($request->integer('per_page', 15));
@@ -72,9 +83,11 @@ class TestResultController extends Controller
         $this->authorize('view', $testResult);
 
         $testResult->load([
-            'sample',
+            'sample.product',
+            'sample.materialType',
             'testParameter.category',
             'testMethod',
+            'specification',
             'equipment',
             'analyst',
             'approvals.reviewer',

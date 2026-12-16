@@ -32,11 +32,40 @@ export interface ApiUnit {
   category: string;
 }
 
+export interface ApiTestCategory {
+  id: number;
+  code: string;
+  name: string;
+}
+
+export interface ApiTestMethod {
+  id: number;
+  code: string;
+  name: string;
+  standard_reference?: string | null;
+}
+
+export interface ApiTestParameter {
+  id: number;
+  test_category_id: number;
+  test_method_id: number | null;
+  code: string;
+  name: string;
+  unit: string;
+  data_type: 'numeric' | 'qualitative';
+  requires_calibrated_equipment: boolean;
+  category?: ApiTestCategory;
+  method?: ApiTestMethod;
+}
+
 export interface MasterDataBundle {
   materialTypes: ApiMaterialType[];
   products: ApiProduct[];
   suppliers: ApiSupplier[];
   units: ApiUnit[];
+  testCategories?: ApiTestCategory[];
+  testMethods?: ApiTestMethod[];
+  testParameters?: ApiTestParameter[];
 }
 
 export const masterDataService = {

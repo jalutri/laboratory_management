@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import { Eye, FlaskConical, Search, Plus } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import StatusBadge from '@/components/StatusBadge';
@@ -22,13 +23,16 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { getTestResults } from '@/services/mockApi';
+import testingService, { type ApiTestResult } from '@/services/testingService';
+import { useRole } from '@/contexts/RoleContext';
 import { formatDate } from '@/utils/helpers';
-import type { TestResult } from '@/types';
+import type { TestCategory } from '@/types';
 
 export default function TestingOverview() {
-  const [results, setResults] = useState<TestResult[]>([]);
+  const { hasPermission } = useRole();
+  const [results, setResults] = useState<ApiTestResult[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [category, setCategory] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -38,46 +42,68 @@ export default function TestingOverview() {
 
   const [counts, setCounts] = useState({
     total: 0,
-    pending: 0,
-    inProgress: 0,
-    completed: 0,
+    draft: 0,
+    inReview: 0,
+    approved: 0,
     retest: 0,
   });
 
   useEffect(() => {
     const fetchAllCounts = async () => {
-      const all = await getTestResults({ perPage: 200 });
-      const items = all.data;
-      setCounts({
-        total: items.length,
-        pending: items.filter((i) => i.status === 'pending').length,
-        inProgress: items.filter((i) => i.status === 'in_progress').length,
-        completed: items.filter((i) => ['completed', 'reviewed', 'approved'].includes(i.status)).length,
-        retest: items.filter((i) => i.status === 'retest').length,
-      });
+      try {
+        const all = await testingService.getAll({ per_page: 200 });
+        const items = all.data.data;
+        setCounts({
+          total: all.data.meta.total,
+          draft: items.filter((i) => i.status === 'draft').length,
+          inReview: items.filter((i) =>
+            ['pending_supervisor_review', 'pending_manager_approval'].includes(i.status)
+          ).length,
+          approved: items.filter((i) => i.status === 'approved').length,
+          retest: items.filter((i) =>
+            ['retest_required', 'returned_by_supervisor', 'returned_by_manager'].includes(i.status)
+          ).length,
+        });
+      } catch {
+        // Ignore count error; main table handles error state
+      }
     };
     fetchAllCounts();
   }, []);
 
   useEffect(() => {
+    let active = true;
     const loadResults = async () => {
       setLoading(true);
+      setError(null);
       try {
-        const res = await getTestResults({
-          search,
-          category,
-          status: statusFilter,
+        const res = await testingService.getAll({
+          search: search.trim() || undefined,
+          category: category !== 'all' ? (category as TestCategory) : undefined,
+          status: statusFilter !== 'all' ? statusFilter : undefined,
           page,
-          perPage: 10,
+          per_page: 10,
         });
-        setResults(res.data);
-        setTotalPages(res.meta.lastPage);
-        setTotal(res.meta.total);
+        if (!active) return;
+        setResults(res.data.data);
+        setTotalPages(Math.max(1, res.data.meta.lastPage));
+        setTotal(res.data.meta.total);
+      } catch (err) {
+        if (!active) return;
+        if (isAxiosError(err)) {
+          const msg = (err.response?.data as { message?: string } | undefined)?.message;
+          setError(msg || 'Failed to load test results.');
+        } else {
+          setError('Failed to load test results.');
+        }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     loadResults();
+    return () => {
+      active = false;
+    };
   }, [search, category, statusFilter, page]);
 
   return (
@@ -86,18 +112,20 @@ export default function TestingOverview() {
         title="Material Quality Testing"
         description="Overview of microbiology, chemical, and physical laboratory analyses"
         actions={
-          <div className="flex gap-2">
-            <Button variant="outline" asChild>
-              <Link to="/testing/microbiology">
-                <Plus className="mr-2 h-4 w-4" /> Microbiology Test
-              </Link>
-            </Button>
-            <Button asChild className="bg-navy-800 hover:bg-navy-700">
-              <Link to="/testing/chemical-physical">
-                <FlaskConical className="mr-2 h-4 w-4" /> Chemical & Physical
-              </Link>
-            </Button>
-          </div>
+          hasPermission('testing.create') ? (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" asChild>
+                <Link to="/testing/microbiology">
+                  <Plus className="mr-2 h-4 w-4" /> Microbiology Test
+                </Link>
+              </Button>
+              <Button asChild className="bg-navy-800 hover:bg-navy-700">
+                <Link to="/testing/chemical-physical">
+                  <FlaskConical className="mr-2 h-4 w-4" /> Chemical & Physical
+                </Link>
+              </Button>
+            </div>
+          ) : undefined
         }
       />
 
@@ -112,31 +140,31 @@ export default function TestingOverview() {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Pending</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">Draft</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-blue-600">{counts.pending}</div>
+            <div className="text-2xl font-bold text-blue-600">{counts.draft}</div>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">In Progress</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">In Review</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-yellow-600">{counts.inProgress}</div>
+            <div className="text-2xl font-bold text-yellow-600">{counts.inReview}</div>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Completed</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">Approved</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-600">{counts.completed}</div>
+            <div className="text-2xl font-bold text-green-600">{counts.approved}</div>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Needs Retest</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">Returned / Retest</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-amber-600">{counts.retest}</div>
@@ -187,20 +215,28 @@ export default function TestingOverview() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Statuses</SelectItem>
-                  <SelectItem value="pending">Pending</SelectItem>
-                  <SelectItem value="in_progress">In Progress</SelectItem>
-                  <SelectItem value="completed">Completed</SelectItem>
-                  <SelectItem value="reviewed">Reviewed</SelectItem>
+                  <SelectItem value="draft">Draft</SelectItem>
+                  <SelectItem value="pending_supervisor_review">Pending Supervisor</SelectItem>
+                  <SelectItem value="pending_manager_approval">Pending Manager</SelectItem>
                   <SelectItem value="approved">Approved</SelectItem>
-                  <SelectItem value="retest">Retest</SelectItem>
+                  <SelectItem value="returned_by_supervisor">Returned by Supervisor</SelectItem>
+                  <SelectItem value="returned_by_manager">Returned by Manager</SelectItem>
+                  <SelectItem value="retest_required">Retest Required</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
 
+          {error && (
+            <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              {error}
+            </div>
+          )}
+
           {loading ? (
             <div className="py-10 text-center text-muted-foreground">Loading test results...</div>
           ) : (
+            <div className="overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -226,25 +262,27 @@ export default function TestingOverview() {
                 ) : (
                   results.map((r) => (
                     <TableRow key={r.id}>
-                      <TableCell className="font-medium text-navy-700">
+                      <TableCell className="font-medium text-navy-700 whitespace-nowrap">
                         <Link to={`/testing/${r.id}`} className="hover:underline">
-                          {r.sampleCode}
+                          {r.sampleCode ?? '—'}
                         </Link>
                       </TableCell>
-                      <TableCell className="max-w-[160px] truncate">{r.productName}</TableCell>
-                      <TableCell>{r.testParameter.name}</TableCell>
-                      <TableCell className="capitalize">{r.testParameter.category}</TableCell>
-                      <TableCell>
-                        {r.value} {r.unit}
+                      <TableCell className="max-w-[160px] truncate">{r.productName ?? '—'}</TableCell>
+                      <TableCell>{r.parameter?.name ?? '—'}</TableCell>
+                      <TableCell className="capitalize">{r.parameter?.category ?? '—'}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {r.numericValue ?? r.textValue ?? '—'} {r.unit}
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={r.result} />
+                        <StatusBadge status={r.evaluation} />
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={r.status} />
                       </TableCell>
-                      <TableCell>{r.testedBy}</TableCell>
-                      <TableCell>{formatDate(r.testedAt)}</TableCell>
+                      <TableCell>{r.analyst ?? '—'}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {formatDate(r.testedAt || r.createdAt || '')}
+                      </TableCell>
                       <TableCell className="text-right">
                         <Button variant="ghost" size="sm" asChild>
                           <Link to={`/testing/${r.id}`}>
@@ -257,6 +295,7 @@ export default function TestingOverview() {
                 )}
               </TableBody>
             </Table>
+            </div>
           )}
 
           <div className="mt-4 flex items-center justify-between border-t pt-4 text-sm text-muted-foreground">

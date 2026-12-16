@@ -12,6 +12,8 @@ class TestResultResource extends JsonResource
             'id' => (string) $this->id,
             'sampleId' => (string) $this->sample_id,
             'sampleCode' => $this->whenLoaded('sample', fn () => $this->sample?->sample_code),
+            'productName' => $this->whenLoaded('sample', fn () => $this->sample?->product?->name),
+            'materialType' => $this->whenLoaded('sample', fn () => $this->sample?->materialType?->name),
             'parameter' => $this->whenLoaded('testParameter', fn () => [
                 'id' => (string) $this->testParameter->id,
                 'code' => $this->testParameter->code,

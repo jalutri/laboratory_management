@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Eye, Plus, RotateCcw, Search } from 'lucide-react';
+import { isAxiosError } from 'axios';
+import { Eye, Plus, Search } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import StatusBadge from '@/components/StatusBadge';
 import { Button } from '@/components/ui/button';
@@ -33,20 +34,19 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  createTestResult,
-  getSamples,
-  getTestParameters,
-  getTestResults,
-  updateTestStatus,
-} from '@/services/mockApi';
-import { formatDate } from '@/utils/helpers';
+import testingService, {
+  type ApiEquipmentOption,
+  type ApiTestResult,
+} from '@/services/testingService';
+import sampleService, { type ApiSample } from '@/services/sampleService';
+import masterDataService, { type ApiTestParameter } from '@/services/masterDataService';
 import { useRole } from '@/contexts/RoleContext';
-import type { Sample, TestParameter, TestResult } from '@/types';
+import { formatDate } from '@/utils/helpers';
 
 const recordTestSchema = z.object({
   sampleId: z.string().min(1, 'Select a sample'),
   parameterId: z.string().min(1, 'Select a test parameter'),
+  equipmentId: z.string().optional(),
   value: z.string().min(1, 'Enter test result value'),
   notes: z.string().optional(),
 });
@@ -54,11 +54,14 @@ const recordTestSchema = z.object({
 type RecordTestForm = z.infer<typeof recordTestSchema>;
 
 export default function MicrobiologyTesting() {
-  const { currentUser } = useRole();
-  const [results, setResults] = useState<TestResult[]>([]);
-  const [samples, setSamples] = useState<Sample[]>([]);
-  const [params, setParams] = useState<TestParameter[]>([]);
+  const { hasPermission } = useRole();
+  const [results, setResults] = useState<ApiTestResult[]>([]);
+  const [samples, setSamples] = useState<ApiSample[]>([]);
+  const [params, setParams] = useState<ApiTestParameter[]>([]);
+  const [equipmentList, setEquipmentList] = useState<ApiEquipmentOption[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -74,24 +77,42 @@ export default function MicrobiologyTesting() {
     formState: { errors },
   } = useForm<RecordTestForm>({
     resolver: zodResolver(recordTestSchema),
-    defaultValues: { sampleId: '', parameterId: '', value: '', notes: '' },
+    defaultValues: { sampleId: '', parameterId: '', equipmentId: '', value: '', notes: '' },
   });
 
   const selectedParamId = watch('parameterId');
-  const selectedParam = params.find((p) => p.id === selectedParamId);
+  const selectedParam = params.find((p) => String(p.id) === selectedParamId);
 
   const loadData = async () => {
     setLoading(true);
+    setError(null);
     try {
-      const [res, sampleRes, paramRes] = await Promise.all([
-        getTestResults({ category: 'microbiology', search, page, perPage: 10 }),
-        getSamples({ perPage: 50 }),
-        getTestParameters('microbiology'),
+      const [res, sampleRes, masterRes, eqRes] = await Promise.all([
+        testingService.getAll({
+          category: 'microbiology',
+          search: search.trim() || undefined,
+          page,
+          per_page: 10,
+        }),
+        sampleService.getAll({ per_page: 100 }),
+        masterDataService.getBundle(),
+        testingService.getEquipmentList().catch(() => null),
       ]);
-      setResults(res.data);
-      setTotalPages(res.meta.lastPage);
-      setSamples(sampleRes.data);
-      setParams(paramRes);
+      setResults(res.data.data);
+      setTotalPages(Math.max(1, res.data.meta.lastPage));
+      setSamples(sampleRes.data.data);
+      const microParams = (masterRes.data.data.testParameters ?? []).filter(
+        (p) => p.category?.code === 'microbiology'
+      );
+      setParams(microParams);
+      setEquipmentList(eqRes?.data?.data ?? []);
+    } catch (err) {
+      if (isAxiosError(err)) {
+        const msg = (err.response?.data as { message?: string } | undefined)?.message;
+        setError(msg || 'Failed to load microbiology tests.');
+      } else {
+        setError('Failed to load microbiology tests.');
+      }
     } finally {
       setLoading(false);
     }
@@ -102,51 +123,60 @@ export default function MicrobiologyTesting() {
   }, [search, page]);
 
   const onSubmit = async (data: RecordTestForm) => {
-    const sample = samples.find((s) => s.id === data.sampleId);
-    const param = params.find((p) => p.id === data.parameterId);
-    if (!sample || !param) return;
-
-    const numVal = Number(data.value);
-    let evalResult: 'pass' | 'fail' = 'pass';
-    if (!Number.isNaN(numVal) && param.specification) {
-      if (param.specification.max !== undefined && numVal > param.specification.max) {
-        evalResult = 'fail';
-      }
-      if (param.specification.min !== undefined && numVal < param.specification.min) {
-        evalResult = 'fail';
-      }
-    } else if (data.value.toLowerCase().includes('positive') || data.value.toLowerCase().includes('detected')) {
-      evalResult = 'fail';
-    }
+    const param = params.find((p) => String(p.id) === data.parameterId);
+    if (!param) return;
 
     setSubmitting(true);
+    setSubmitError(null);
     try {
-      await createTestResult({
-        sampleId: sample.id,
-        sampleCode: sample.sampleCode,
-        productName: sample.productName,
-        materialType: sample.materialType,
-        testParameter: param,
-        value: Number.isNaN(numVal) ? data.value : numVal,
-        unit: param.unit,
-        specification: param.specification?.standard,
-        result: evalResult,
-        status: 'completed',
-        testedBy: currentUser.name,
-        testedAt: new Date().toISOString(),
-        notes: data.notes,
+      const reqRes = await testingService.getTestRequestsBySample(data.sampleId);
+      let reqParamId: number | null = null;
+      for (const req of reqRes.data.data) {
+        const found = req.parameters?.find((p) => p.parameterId === String(param.id));
+        if (found) {
+          reqParamId = Number(found.id);
+          break;
+        }
+      }
+
+      if (!reqParamId) {
+        const createdReq = await testingService.createTestRequest({
+          sample_id: Number(data.sampleId),
+          parameter_ids: [param.id],
+        });
+        reqParamId = Number(createdReq.data.data.parameters?.[0]?.id);
+      }
+
+      if (!reqParamId) {
+        throw new Error('Could not resolve test request parameter.');
+      }
+
+      const isNumeric = param.data_type === 'numeric' && !Number.isNaN(Number(data.value));
+      await testingService.create({
+        test_request_parameter_id: reqParamId,
+        equipment_id: data.equipmentId ? Number(data.equipmentId) : undefined,
+        numeric_value: isNumeric ? Number(data.value) : undefined,
+        text_value: isNumeric ? undefined : data.value.trim(),
+        notes: data.notes?.trim() || undefined,
+        submit: true,
       });
+
       setDialogOpen(false);
       reset();
       loadData();
+    } catch (err) {
+      if (isAxiosError(err)) {
+        const resp = err.response?.data as
+          | { message?: string; errors?: Record<string, string[]> }
+          | undefined;
+        const firstErr = resp?.errors ? Object.values(resp.errors).flat()[0] : undefined;
+        setSubmitError(firstErr || resp?.message || 'Failed to record test result.');
+      } else {
+        setSubmitError(err instanceof Error ? err.message : 'Failed to record test result.');
+      }
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handleRequestRetest = async (id: string) => {
-    await updateTestStatus(id, 'retest');
-    loadData();
   };
 
   return (
@@ -155,9 +185,17 @@ export default function MicrobiologyTesting() {
         title="Microbiology Testing"
         description="TPC, E. coli, Salmonella, Vibrio spp., Staphylococcus aureus"
         actions={
-          <Button onClick={() => setDialogOpen(true)} className="bg-navy-800 hover:bg-navy-700">
-            <Plus className="mr-2 h-4 w-4" /> Record Test
-          </Button>
+          hasPermission('testing.create') ? (
+            <Button
+              onClick={() => {
+                setSubmitError(null);
+                setDialogOpen(true);
+              }}
+              className="bg-navy-800 hover:bg-navy-700"
+            >
+              <Plus className="mr-2 h-4 w-4" /> Record Test
+            </Button>
+          ) : undefined
         }
       />
 
@@ -178,9 +216,16 @@ export default function MicrobiologyTesting() {
             </div>
           </div>
 
+          {error && (
+            <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              {error}
+            </div>
+          )}
+
           {loading ? (
             <div className="py-10 text-center text-muted-foreground">Loading microbiology tests...</div>
           ) : (
+            <div className="overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -206,47 +251,38 @@ export default function MicrobiologyTesting() {
                 ) : (
                   results.map((r) => (
                     <TableRow key={r.id}>
-                      <TableCell className="font-medium">{r.sampleCode}</TableCell>
-                      <TableCell className="max-w-[150px] truncate">{r.productName}</TableCell>
-                      <TableCell>{r.testParameter.name}</TableCell>
-                      <TableCell>
-                        {r.value} {r.unit}
+                      <TableCell className="font-medium whitespace-nowrap">{r.sampleCode ?? '—'}</TableCell>
+                      <TableCell className="max-w-[150px] truncate">{r.productName ?? '—'}</TableCell>
+                      <TableCell>{r.parameter?.name ?? '—'}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {r.numericValue ?? r.textValue ?? '—'} {r.unit}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {r.specification || r.testParameter.specification?.standard || '—'}
+                        {r.specificationSnapshot?.standard_label || '—'}
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={r.result} />
+                        <StatusBadge status={r.evaluation} />
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={r.status} />
                       </TableCell>
-                      <TableCell>{r.testedBy}</TableCell>
-                      <TableCell>{formatDate(r.testedAt)}</TableCell>
+                      <TableCell>{r.analyst ?? '—'}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {formatDate(r.testedAt || r.createdAt || '')}
+                      </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
-                          {r.result === 'fail' && r.status !== 'retest' && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => handleRequestRetest(r.id)}
-                              title="Initiate Retest"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                          <Button variant="ghost" size="sm" asChild>
-                            <Link to={`/testing/${r.id}`}>
-                              <Eye className="h-4 w-4" />
-                            </Link>
-                          </Button>
-                        </div>
+                        <Button variant="ghost" size="sm" asChild>
+                          <Link to={`/testing/${r.id}`}>
+                            <Eye className="h-4 w-4" />
+                          </Link>
+                        </Button>
                       </TableCell>
                     </TableRow>
                   ))
                 )}
               </TableBody>
             </Table>
+            </div>
           )}
 
           <div className="mt-4 flex items-center justify-between border-t pt-4 text-sm text-muted-foreground">
@@ -276,6 +312,12 @@ export default function MicrobiologyTesting() {
             <DialogTitle>Record Microbiology Test Result</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+            {submitError && (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {submitError}
+              </div>
+            )}
+
             <div className="space-y-2">
               <Label>Sample *</Label>
               <Controller
@@ -289,7 +331,7 @@ export default function MicrobiologyTesting() {
                     <SelectContent>
                       {samples.map((s) => (
                         <SelectItem key={s.id} value={s.id}>
-                          {s.sampleCode} — {s.productName}
+                          {s.sampleCode} — {s.product?.name ?? 'Unknown Product'}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -311,7 +353,7 @@ export default function MicrobiologyTesting() {
                     </SelectTrigger>
                     <SelectContent>
                       {params.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>
+                        <SelectItem key={p.id} value={String(p.id)}>
                           {p.name} ({p.unit})
                         </SelectItem>
                       ))}
@@ -324,10 +366,36 @@ export default function MicrobiologyTesting() {
 
             {selectedParam && (
               <div className="rounded-md bg-muted/60 p-3 text-xs text-muted-foreground">
-                Method: {selectedParam.method || 'Standard Lab Method'} • Spec:{' '}
-                {selectedParam.specification?.standard || 'Configurable'}
+                Method: {selectedParam.method?.name || 'Standard Lab Method'} •{' '}
+                {selectedParam.requires_calibrated_equipment
+                  ? 'Requires calibrated equipment'
+                  : 'Equipment optional'}
               </div>
             )}
+
+            <div className="space-y-2">
+              <Label>
+                Equipment {selectedParam?.requires_calibrated_equipment ? '*' : '(Optional)'}
+              </Label>
+              <Controller
+                name="equipmentId"
+                control={control}
+                render={({ field }) => (
+                  <Select value={field.value || ''} onValueChange={field.onChange}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select equipment" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {equipmentList.map((eq) => (
+                        <SelectItem key={eq.id} value={eq.id}>
+                          {eq.name} ({eq.equipmentCode}) — {eq.calibrationStatus}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </div>
 
             <div className="space-y-2">
               <Label htmlFor="microValue">Measured Value ({selectedParam?.unit || 'unit'}) *</Label>
