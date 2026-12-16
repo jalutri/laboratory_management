@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { isAxiosError } from 'axios';
+import { AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -18,14 +19,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { createSample } from '@/services/mockApi';
-import { useRole } from '@/contexts/RoleContext';
+import sampleService from '@/services/sampleService';
+import masterDataService, {
+  type ApiMaterialType,
+  type ApiProduct,
+  type ApiSupplier,
+} from '@/services/masterDataService';
 import type { TestCategory } from '@/types';
 
 const sampleSchema = z.object({
-  productName: z.string().min(2, 'Product name must be at least 2 characters'),
-  materialType: z.enum(['fish', 'shrimp', 'crab']),
-  supplier: z.string().min(2, 'Supplier is required'),
+  productId: z.string().min(1, 'Product is required'),
+  materialTypeId: z.string().min(1, 'Material type is required'),
+  supplierId: z.string().min(1, 'Supplier is required'),
   batchNumber: z.string().min(2, 'Batch number is required'),
   receivedDate: z.string().min(1, 'Received date is required'),
   quantity: z.coerce.number().positive('Quantity must be greater than 0'),
@@ -59,9 +64,13 @@ const TEST_CATEGORIES: { id: TestCategory; label: string; description: string }[
 
 export default function SampleRegister() {
   const navigate = useNavigate();
-  const { currentUser } = useRole();
   const [submitting, setSubmitting] = useState(false);
   const [successCode, setSuccessCode] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [products, setProducts] = useState<ApiProduct[]>([]);
+  const [materialTypes, setMaterialTypes] = useState<ApiMaterialType[]>([]);
+  const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]);
+  const [loadingOptions, setLoadingOptions] = useState(true);
 
   const {
     register,
@@ -73,7 +82,9 @@ export default function SampleRegister() {
   } = useForm<SampleFormData>({
     resolver: zodResolver(sampleSchema),
     defaultValues: {
-      materialType: 'shrimp',
+      productId: '',
+      materialTypeId: '',
+      supplierId: '',
       receivedDate: new Date().toISOString().split('T')[0],
       quantity: 10,
       unit: 'kg',
@@ -82,6 +93,28 @@ export default function SampleRegister() {
       notes: '',
     },
   });
+
+  useEffect(() => {
+    let active = true;
+    masterDataService
+      .getBundle()
+      .then((res) => {
+        if (!active) return;
+        const bundle = res.data.data;
+        setProducts(bundle.products ?? []);
+        setMaterialTypes(bundle.materialTypes ?? []);
+        setSuppliers(bundle.suppliers ?? []);
+      })
+      .catch(() => {
+        if (active) setSubmitError('Failed to load master data options from API.');
+      })
+      .finally(() => {
+        if (active) setLoadingOptions(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const selectedTests = watch('requestedTests');
 
@@ -100,16 +133,39 @@ export default function SampleRegister() {
 
   const onSubmit = async (data: SampleFormData) => {
     setSubmitting(true);
+    setSubmitError(null);
     try {
-      const created = await createSample({
-        ...data,
-        status: 'registered',
-        registeredBy: currentUser.name,
+      const response = await sampleService.create({
+        product_id: Number(data.productId),
+        material_type_id: Number(data.materialTypeId),
+        supplier_id: Number(data.supplierId),
+        batch_number: data.batchNumber.trim(),
+        received_date: data.receivedDate,
+        quantity: data.quantity,
+        unit: data.unit,
+        priority: data.priority,
+        requested_test_categories: data.requestedTests,
+        notes: data.notes?.trim() || undefined,
       });
+      const created = response.data.data;
       setSuccessCode(created.sampleCode);
       setTimeout(() => {
         navigate(`/samples/${created.id}`);
-      }, 1000);
+      }, 900);
+    } catch (err) {
+      if (isAxiosError(err)) {
+        const respData = err.response?.data as
+          | { message?: string; errors?: Record<string, string[]> }
+          | undefined;
+        const firstFieldErr = respData?.errors
+          ? Object.values(respData.errors).flat()[0]
+          : undefined;
+        setSubmitError(
+          firstFieldErr || respData?.message || 'Failed to register sample.'
+        );
+      } else {
+        setSubmitError('Failed to register sample.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -140,6 +196,13 @@ export default function SampleRegister() {
         </div>
       )}
 
+      {submitError && (
+        <div className="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
+          <AlertCircle className="h-5 w-5 shrink-0 text-red-600" />
+          <p className="text-sm">{submitError}</p>
+        </div>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>Sample Registration Form</CardTitle>
@@ -152,49 +215,105 @@ export default function SampleRegister() {
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <Label htmlFor="productName">Product Name *</Label>
-                  <Input
-                    id="productName"
-                    placeholder="e.g., Black Tiger Shrimp (Penaeus monodon)"
-                    {...register('productName')}
+                  <Label>Product *</Label>
+                  <Controller
+                    name="productId"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        value={field.value}
+                        disabled={loadingOptions}
+                        onValueChange={(val) => {
+                          field.onChange(val);
+                          const matched = products.find((p) => String(p.id) === val);
+                          if (matched?.material_type_id) {
+                            setValue('materialTypeId', String(matched.material_type_id), {
+                              shouldValidate: true,
+                            });
+                          }
+                        }}
+                      >
+                        <SelectTrigger>
+                          <SelectValue
+                            placeholder={loadingOptions ? 'Loading products...' : 'Select product'}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {products.map((p) => (
+                            <SelectItem key={p.id} value={String(p.id)}>
+                              {p.name} ({p.code})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                   />
-                  {errors.productName && (
-                    <p className="text-xs text-red-600">{errors.productName.message}</p>
+                  {errors.productId && (
+                    <p className="text-xs text-red-600">{errors.productId.message}</p>
                   )}
                 </div>
 
                 <div className="space-y-2">
                   <Label>Material Type *</Label>
                   <Controller
-                    name="materialType"
+                    name="materialTypeId"
                     control={control}
                     render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
+                      <Select
+                        value={field.value}
+                        disabled={loadingOptions}
+                        onValueChange={field.onChange}
+                      >
                         <SelectTrigger>
-                          <SelectValue placeholder="Select material type" />
+                          <SelectValue
+                            placeholder={
+                              loadingOptions ? 'Loading material types...' : 'Select material type'
+                            }
+                          />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="fish">Fish</SelectItem>
-                          <SelectItem value="shrimp">Shrimp</SelectItem>
-                          <SelectItem value="crab">Crab</SelectItem>
+                          {materialTypes.map((mt) => (
+                            <SelectItem key={mt.id} value={String(mt.id)}>
+                              {mt.name}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     )}
                   />
-                  {errors.materialType && (
-                    <p className="text-xs text-red-600">{errors.materialType.message}</p>
+                  {errors.materialTypeId && (
+                    <p className="text-xs text-red-600">{errors.materialTypeId.message}</p>
                   )}
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="supplier">Supplier *</Label>
-                  <Input
-                    id="supplier"
-                    placeholder="e.g., PT Surya Alam Tunggal"
-                    {...register('supplier')}
+                  <Label>Supplier *</Label>
+                  <Controller
+                    name="supplierId"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        value={field.value}
+                        disabled={loadingOptions}
+                        onValueChange={field.onChange}
+                      >
+                        <SelectTrigger>
+                          <SelectValue
+                            placeholder={loadingOptions ? 'Loading suppliers...' : 'Select supplier'}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {suppliers.map((s) => (
+                            <SelectItem key={s.id} value={String(s.id)}>
+                              {s.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                   />
-                  {errors.supplier && (
-                    <p className="text-xs text-red-600">{errors.supplier.message}</p>
+                  {errors.supplierId && (
+                    <p className="text-xs text-red-600">{errors.supplierId.message}</p>
                   )}
                 </div>
 

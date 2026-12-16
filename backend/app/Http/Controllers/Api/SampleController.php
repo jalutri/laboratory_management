@@ -28,7 +28,9 @@ class SampleController extends Controller
                 $s = $request->string('search');
                 $q->where(function ($sub) use ($s) {
                     $sub->where('sample_code', 'like', "%{$s}%")
-                        ->orWhere('batch_number', 'like', "%{$s}%");
+                        ->orWhere('batch_number', 'like', "%{$s}%")
+                        ->orWhereHas('product', fn ($pq) => $pq->where('name', 'like', "%{$s}%"))
+                        ->orWhereHas('supplier', fn ($sq) => $sq->where('name', 'like', "%{$s}%"));
                 });
             })
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))

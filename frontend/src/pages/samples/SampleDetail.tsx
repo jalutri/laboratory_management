@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import { ArrowLeft, Edit, Eye, FlaskConical, Clock } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import StatusBadge from '@/components/StatusBadge';
@@ -22,7 +23,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
@@ -31,43 +31,50 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  getSampleById,
-  getTestResults,
-  updateSample,
-  updateSampleStatus,
-} from '@/services/mockApi';
+import sampleService, {
+  type ApiSample,
+  type ApiSampleTestResult,
+} from '@/services/sampleService';
+import masterDataService, {
+  type ApiProduct,
+  type ApiSupplier,
+} from '@/services/masterDataService';
 import { formatDate, formatDateTime, formatStatus } from '@/utils/helpers';
 import { useRole } from '@/contexts/RoleContext';
-import type { Priority, Sample, SampleStatus, TestResult } from '@/types';
+import type { Priority, SampleStatus } from '@/types';
 
 export default function SampleDetail() {
   const { id } = useParams<{ id: string }>();
   const { hasPermission } = useRole();
-  const [sample, setSample] = useState<Sample | null>(null);
-  const [testResults, setTestResults] = useState<TestResult[]>([]);
+  const [sample, setSample] = useState<ApiSample | null>(null);
+  const [testResults, setTestResults] = useState<ApiSampleTestResult[]>([]);
+  const [products, setProducts] = useState<ApiProduct[]>([]);
+  const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]);
   const [loading, setLoading] = useState(true);
   const [editOpen, setEditOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Edit form state
-  const [editProduct, setEditProduct] = useState('');
-  const [editSupplier, setEditSupplier] = useState('');
+  const [editProductId, setEditProductId] = useState('');
+  const [editSupplierId, setEditSupplierId] = useState('');
   const [editPriority, setEditPriority] = useState<Priority>('normal');
   const [editNotes, setEditNotes] = useState('');
 
   const loadData = async () => {
     if (!id) return;
     setLoading(true);
+    setActionError(null);
     try {
-      const [sampleData, testsRes] = await Promise.all([
-        getSampleById(id),
-        getTestResults({ sampleId: id, perPage: 50 }),
+      const [sampleRes, testsRes] = await Promise.all([
+        sampleService.getById(id),
+        sampleService.getTestResults(id).catch(() => null),
       ]);
+      const sampleData = sampleRes.data.data;
       setSample(sampleData);
-      setTestResults(testsRes.data);
-      setEditProduct(sampleData.productName);
-      setEditSupplier(sampleData.supplier);
+      setTestResults(testsRes?.data?.data ?? []);
+      setEditProductId(sampleData.product?.id ?? '');
+      setEditSupplierId(sampleData.supplier?.id ?? '');
       setEditPriority(sampleData.priority);
       setEditNotes(sampleData.notes || '');
     } catch {
@@ -79,20 +86,37 @@ export default function SampleDetail() {
 
   useEffect(() => {
     loadData();
+    masterDataService
+      .getBundle()
+      .then((res) => {
+        setProducts(res.data.data.products ?? []);
+        setSuppliers(res.data.data.suppliers ?? []);
+      })
+      .catch(() => {});
   }, [id]);
 
   const handleSaveEdit = async () => {
     if (!sample) return;
     setSaving(true);
+    setActionError(null);
     try {
-      const updated = await updateSample(sample.id, {
-        productName: editProduct,
-        supplier: editSupplier,
+      const matchedProduct = products.find((p) => String(p.id) === editProductId);
+      const res = await sampleService.update(sample.id, {
+        product_id: editProductId ? Number(editProductId) : undefined,
+        material_type_id: matchedProduct?.material_type_id,
+        supplier_id: editSupplierId ? Number(editSupplierId) : undefined,
         priority: editPriority,
         notes: editNotes,
       });
-      setSample(updated);
+      setSample(res.data.data);
       setEditOpen(false);
+    } catch (err) {
+      if (isAxiosError(err)) {
+        const msg = (err.response?.data as { message?: string } | undefined)?.message;
+        setActionError(msg || 'Failed to update sample.');
+      } else {
+        setActionError('Failed to update sample.');
+      }
     } finally {
       setSaving(false);
     }
@@ -100,8 +124,16 @@ export default function SampleDetail() {
 
   const handleStatusChange = async (newStatus: SampleStatus) => {
     if (!sample) return;
-    const updated = await updateSampleStatus(sample.id, newStatus);
-    setSample(updated);
+    setActionError(null);
+    try {
+      const res = await sampleService.update(sample.id, { status: newStatus });
+      setSample(res.data.data);
+    } catch (err) {
+      if (isAxiosError(err)) {
+        const msg = (err.response?.data as { message?: string } | undefined)?.message;
+        setActionError(msg || 'Failed to update sample status.');
+      }
+    }
   };
 
   if (loading) {
@@ -124,7 +156,7 @@ export default function SampleDetail() {
   const timeline = [
     {
       label: 'Sample Registered',
-      user: sample.registeredBy,
+      user: sample.receivedBy || 'Laboratory Staff',
       date: sample.createdAt,
       status: 'registered',
     },
@@ -144,7 +176,7 @@ export default function SampleDetail() {
     <div className="space-y-6">
       <PageHeader
         title={sample.sampleCode}
-        description={sample.productName}
+        description={sample.product?.name ?? ''}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {hasPermission('samples.edit') && (
@@ -162,6 +194,12 @@ export default function SampleDetail() {
           </div>
         }
       />
+
+      {actionError && (
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {actionError}
+        </div>
+      )}
 
       <Tabs defaultValue="details">
         <TabsList>
@@ -188,15 +226,15 @@ export default function SampleDetail() {
                   </div>
                   <div className="flex justify-between border-b pb-2">
                     <span className="text-muted-foreground">Product Name</span>
-                    <span className="font-medium">{sample.productName}</span>
+                    <span className="font-medium">{sample.product?.name ?? '—'}</span>
                   </div>
                   <div className="flex justify-between border-b pb-2">
                     <span className="text-muted-foreground">Material Type</span>
-                    <span className="font-medium capitalize">{sample.materialType}</span>
+                    <span className="font-medium">{sample.materialType?.name ?? '—'}</span>
                   </div>
                   <div className="flex justify-between border-b pb-2">
                     <span className="text-muted-foreground">Supplier</span>
-                    <span className="font-medium">{sample.supplier}</span>
+                    <span className="font-medium">{sample.supplier?.name ?? '—'}</span>
                   </div>
                   <div className="flex justify-between border-b pb-2">
                     <span className="text-muted-foreground">Batch Number</span>
@@ -217,12 +255,14 @@ export default function SampleDetail() {
                   </div>
                   <div className="flex justify-between border-b pb-2">
                     <span className="text-muted-foreground">Registered By</span>
-                    <span className="font-medium">{sample.registeredBy}</span>
+                    <span className="font-medium">{sample.receivedBy || '—'}</span>
                   </div>
                   <div className="flex justify-between border-b pb-2">
                     <span className="text-muted-foreground">Requested Tests</span>
                     <span className="font-medium capitalize">
-                      {sample.requestedTests.join(', ')}
+                      {sample.requestedTestCategories?.length
+                        ? sample.requestedTestCategories.join(', ')
+                        : '—'}
                     </span>
                   </div>
                   <div className="flex justify-between border-b pb-2">
@@ -289,18 +329,18 @@ export default function SampleDetail() {
                   <TableBody>
                     {testResults.map((tr) => (
                       <TableRow key={tr.id}>
-                        <TableCell className="font-medium">{tr.testParameter.name}</TableCell>
-                        <TableCell className="capitalize">{tr.testParameter.category}</TableCell>
+                        <TableCell className="font-medium">{tr.parameter?.name ?? '—'}</TableCell>
+                        <TableCell className="capitalize">{tr.parameter?.category ?? '—'}</TableCell>
                         <TableCell>
-                          {tr.value} {tr.unit}
+                          {tr.numericValue ?? tr.textValue ?? '—'} {tr.unit}
                         </TableCell>
                         <TableCell>
-                          <StatusBadge status={tr.result} />
+                          <StatusBadge status={tr.evaluation} />
                         </TableCell>
                         <TableCell>
                           <StatusBadge status={tr.status} />
                         </TableCell>
-                        <TableCell>{tr.testedBy}</TableCell>
+                        <TableCell>{tr.analyst ?? '—'}</TableCell>
                         <TableCell className="text-right">
                           <Button variant="ghost" size="sm" asChild>
                             <Link to={`/testing/${tr.id}`}>
@@ -353,12 +393,34 @@ export default function SampleDetail() {
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-2">
-              <Label>Product Name</Label>
-              <Input value={editProduct} onChange={(e) => setEditProduct(e.target.value)} />
+              <Label>Product</Label>
+              <Select value={editProductId} onValueChange={setEditProductId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select product" />
+                </SelectTrigger>
+                <SelectContent>
+                  {products.map((p) => (
+                    <SelectItem key={p.id} value={String(p.id)}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-2">
               <Label>Supplier</Label>
-              <Input value={editSupplier} onChange={(e) => setEditSupplier(e.target.value)} />
+              <Select value={editSupplierId} onValueChange={setEditSupplierId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select supplier" />
+                </SelectTrigger>
+                <SelectContent>
+                  {suppliers.map((s) => (
+                    <SelectItem key={s.id} value={String(s.id)}>
+                      {s.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-2">
               <Label>Priority</Label>

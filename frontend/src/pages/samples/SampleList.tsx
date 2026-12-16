@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import {
   Search,
   Plus,
@@ -28,22 +29,35 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import * as mockApi from '@/services/mockApi';
-import { formatDate, formatStatus } from '@/utils/helpers';
-import type { Sample } from '@/types';
+import sampleService, { type ApiSample } from '@/services/sampleService';
+import masterDataService, { type ApiMaterialType } from '@/services/masterDataService';
+import { useRole } from '@/contexts/RoleContext';
+import { formatDate } from '@/utils/helpers';
+import type { SampleStatus } from '@/types';
 
 const PER_PAGE = 10;
 
 export default function SampleList() {
+  const { hasPermission } = useRole();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [materialFilter, setMaterialFilter] = useState<string>('all');
+  const [materialTypes, setMaterialTypes] = useState<ApiMaterialType[]>([]);
   const [page, setPage] = useState<number>(1);
-  const [samples, setSamples] = useState<Sample[]>([]);
+  const [samples, setSamples] = useState<ApiSample[]>([]);
   const [total, setTotal] = useState<number>(0);
   const [lastPage, setLastPage] = useState<number>(1);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    masterDataService
+      .getBundle()
+      .then((res) => {
+        setMaterialTypes(res.data.data.materialTypes ?? []);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -52,23 +66,27 @@ export default function SampleList() {
       setLoading(true);
       setError(null);
       try {
-        const res = await mockApi.getSamples({
+        const res = await sampleService.getAll({
           search: search.trim() || undefined,
-          status: statusFilter !== 'all' ? statusFilter : undefined,
-          materialType: materialFilter !== 'all' ? materialFilter : undefined,
+          status: statusFilter !== 'all' ? (statusFilter as SampleStatus) : undefined,
+          material_type_id:
+            materialFilter !== 'all' ? Number(materialFilter) : undefined,
           page,
-          perPage: PER_PAGE,
+          per_page: PER_PAGE,
         });
 
         if (!isMounted) return;
-        setSamples(res.data);
-        setTotal(res.meta.total);
-        setLastPage(Math.max(1, res.meta.lastPage));
+        setSamples(res.data.data);
+        setTotal(res.data.meta.total);
+        setLastPage(Math.max(1, res.data.meta.lastPage));
       } catch (err) {
         if (!isMounted) return;
-        setError(
-          err instanceof Error ? err.message : 'Failed to load samples.'
-        );
+        if (isAxiosError(err)) {
+          const msg = (err.response?.data as { message?: string } | undefined)?.message;
+          setError(msg || 'Failed to load samples from API.');
+        } else {
+          setError(err instanceof Error ? err.message : 'Failed to load samples.');
+        }
       } finally {
         if (isMounted) {
           setLoading(false);
@@ -107,12 +125,14 @@ export default function SampleList() {
         title="Sample Management"
         description="Manage incoming seafood samples, track testing progress, and inspect sample details."
         actions={
-          <Button asChild>
-            <Link to="/samples/register">
-              <Plus className="mr-2 h-4 w-4" />
-              Register Sample
-            </Link>
-          </Button>
+          hasPermission('samples.create') ? (
+            <Button asChild>
+              <Link to="/samples/register">
+                <Plus className="mr-2 h-4 w-4" />
+                Register Sample
+              </Link>
+            </Button>
+          ) : undefined
         }
       />
 
@@ -153,9 +173,11 @@ export default function SampleList() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Materials</SelectItem>
-                  <SelectItem value="fish">Fish</SelectItem>
-                  <SelectItem value="shrimp">Shrimp</SelectItem>
-                  <SelectItem value="crab">Crab</SelectItem>
+                  {materialTypes.map((mt) => (
+                    <SelectItem key={mt.id} value={String(mt.id)}>
+                      {mt.name}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -214,10 +236,10 @@ export default function SampleList() {
                         </Link>
                       </TableCell>
                       <TableCell className="font-medium">
-                        {sample.productName}
+                        {sample.product?.name ?? '—'}
                       </TableCell>
-                      <TableCell>{formatStatus(sample.materialType)}</TableCell>
-                      <TableCell>{sample.supplier}</TableCell>
+                      <TableCell>{sample.materialType?.name ?? '—'}</TableCell>
+                      <TableCell>{sample.supplier?.name ?? '—'}</TableCell>
                       <TableCell className="font-mono text-xs">
                         {sample.batchNumber}
                       </TableCell>

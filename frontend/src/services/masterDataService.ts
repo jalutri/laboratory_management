@@ -1,22 +1,46 @@
 import api from './api';
-import type { ApiResponse, MasterDataItem } from '@/types';
+import type { ApiResponse } from '@/types';
+
+export interface ApiMaterialType {
+  id: number;
+  code: string;
+  name: string;
+  description?: string | null;
+}
+
+export interface ApiProduct {
+  id: number;
+  code: string;
+  name: string;
+  material_type_id: number;
+  scientific_name?: string | null;
+  material_type?: ApiMaterialType;
+}
+
+export interface ApiSupplier {
+  id: number;
+  code: string;
+  name: string;
+  contact_person?: string | null;
+}
+
+export interface ApiUnit {
+  id: number;
+  code: string;
+  name: string;
+  symbol: string;
+  category: string;
+}
+
+export interface MasterDataBundle {
+  materialTypes: ApiMaterialType[];
+  products: ApiProduct[];
+  suppliers: ApiSupplier[];
+  units: ApiUnit[];
+}
 
 export const masterDataService = {
-  getAll: (category?: string) =>
-    api.get<ApiResponse<MasterDataItem[]>>('/master-data', {
-      params: { category },
-    }),
-
-  getById: (id: string) =>
-    api.get<ApiResponse<MasterDataItem>>(`/master-data/${id}`),
-
-  create: (data: Omit<MasterDataItem, 'id'>) =>
-    api.post<ApiResponse<MasterDataItem>>('/master-data', data),
-
-  update: (id: string, data: Partial<MasterDataItem>) =>
-    api.put<ApiResponse<MasterDataItem>>(`/master-data/${id}`, data),
-
-  delete: (id: string) => api.delete<ApiResponse<null>>(`/master-data/${id}`),
+  getBundle: () => api.get<ApiResponse<MasterDataBundle>>('/master-data'),
 };
 
 export default masterDataService;
