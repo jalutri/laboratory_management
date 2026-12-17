@@ -29,7 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { getApprovalRecords } from '@/services/mockApi';
+import approvalService from '@/services/approvalService';
 import { formatDate } from '@/utils/helpers';
 import type { ApprovalRecord, ApprovalStatus } from '@/types';
 
@@ -75,7 +75,7 @@ export default function ApprovalHistory() {
     try {
       if (statusFilter === 'all') {
         // Fetch completed records across all terminal statuses and paginate cleanly
-        const response = await getApprovalRecords({
+        const response = await approvalService.getAll({
           page: 1,
           perPage: 1000,
         });
@@ -100,7 +100,7 @@ export default function ApprovalHistory() {
         setTotalRecords(total);
         setTotalPages(computedLastPage);
       } else {
-        const response = await getApprovalRecords({
+        const response = await approvalService.getAll({
           status: statusFilter,
           page: 1,
           perPage: 1000,

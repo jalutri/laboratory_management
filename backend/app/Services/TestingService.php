@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Equipment;
 use App\Models\EquipmentUsageRecord;
 use App\Models\ResultRevision;
+use App\Models\Role;
 use App\Models\Specification;
 use App\Models\TestParameter;
 use App\Models\TestRequestParameter;
@@ -15,8 +16,10 @@ use Illuminate\Validation\ValidationException;
 
 class TestingService
 {
-    public function __construct(private AuditLogService $auditLogService)
-    {
+    public function __construct(
+        private AuditLogService $auditLogService,
+        private NotificationService $notificationService
+    ) {
     }
 
     public function recordResult(array $data, User $analyst): TestResult
@@ -104,6 +107,16 @@ class TestingService
                 null,
                 $result->toArray()
             );
+
+            if (! empty($data['submit'])) {
+                $this->notificationService->notifyRole(
+                    Role::SUPERVISOR,
+                    'result_submitted',
+                    'Test Result Submitted for Verification',
+                    "Test result #{$result->id} for sample {$sample->sample_code} is awaiting supervisor verification.",
+                    "/approvals/{$result->id}"
+                );
+            }
 
             return $result->load(['sample', 'testParameter.category', 'testMethod', 'equipment', 'analyst', 'specification']);
         });

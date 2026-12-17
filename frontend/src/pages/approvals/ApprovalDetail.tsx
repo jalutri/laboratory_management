@@ -25,7 +25,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
-import * as mockApi from '@/services/mockApi';
+import approvalService from '@/services/approvalService';
 import { useRole } from '@/contexts/RoleContext';
 import { formatDateTime, formatStatus } from '@/utils/helpers';
 import type { ApprovalAction, ApprovalRecord, TestResult, UserRole } from '@/types';
@@ -219,19 +219,10 @@ export default function ApprovalDetail() {
     setIsLoading(true);
     setError(null);
     try {
-      const approval = await mockApi.getApprovalById(id);
+      const { approval, testResult: linkedResult } =
+        await approvalService.getDetailById(id);
       setRecord(approval);
-
-      if (approval.testResultId) {
-        try {
-          const linkedResult = await mockApi.getTestResultById(
-            approval.testResultId
-          );
-          setTestResult(linkedResult);
-        } catch {
-          setTestResult(null);
-        }
-      }
+      setTestResult(linkedResult);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to load approval details.'
@@ -280,7 +271,7 @@ export default function ApprovalDetail() {
     setActionError(null);
     setSuccessMessage(null);
     try {
-      await mockApi.processApproval(id, pendingAction, comment.trim());
+      await approvalService.process(id, pendingAction, comment.trim());
       setConfirmOpen(false);
       setComment('');
       setSuccessMessage(
