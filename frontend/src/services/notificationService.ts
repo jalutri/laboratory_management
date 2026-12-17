@@ -2,13 +2,19 @@ import api from './api';
 import type { ApiResponse, Notification } from '@/types';
 
 export const notificationService = {
-  getAll: () => api.get<ApiResponse<Notification[]>>('/notifications'),
+  getAll: async (): Promise<Notification[]> => {
+    const res = await api.get<ApiResponse<Notification[]>>('/notifications');
+    return res.data.data ?? [];
+  },
 
-  markAsRead: (id: string) =>
-    api.patch<ApiResponse<Notification>>(`/notifications/${id}/read`),
+  markAsRead: async (id: string): Promise<Notification> => {
+    const res = await api.patch<ApiResponse<Notification>>(`/notifications/${id}/read`);
+    return res.data.data;
+  },
 
-  markAllAsRead: () =>
-    api.post<ApiResponse<null>>('/notifications/mark-all-read'),
+  markAllAsRead: async (): Promise<void> => {
+    await api.post<ApiResponse<null>>('/notifications/mark-all-read');
+  },
 
   delete: (id: string) =>
     api.delete<ApiResponse<null>>(`/notifications/${id}`),

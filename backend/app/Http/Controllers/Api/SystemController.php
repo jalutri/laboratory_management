@@ -167,11 +167,14 @@ class SystemController extends Controller
     public function notifications(Request $request): JsonResponse
     {
         $notifications = $request->user()->notifications()->latest()->paginate(20);
+        $items = collect($notifications->items())
+            ->map(fn ($notification) => $this->formatNotification($notification))
+            ->values();
 
         return response()->json([
             'success' => true,
             'message' => 'Notifications retrieved.',
-            'data' => $notifications->items(),
+            'data' => $items,
             'meta' => [
                 'currentPage' => $notifications->currentPage(),
                 'lastPage' => $notifications->lastPage(),
@@ -189,8 +192,44 @@ class SystemController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Notification marked as read.',
-            'data' => $notification,
+            'data' => $this->formatNotification($notification),
         ]);
+    }
+
+    public function markAllNotificationsRead(Request $request): JsonResponse
+    {
+        $request->user()->unreadNotifications->markAsRead();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'All notifications marked as read.',
+            'data' => null,
+        ]);
+    }
+
+    private function formatNotification($notification): array
+    {
+        $payload = is_array($notification->data) ? $notification->data : [];
+        $eventType = strtolower((string) ($payload['event_type'] ?? ''));
+
+        $type = 'info';
+        if (str_contains($eventType, 'reject') || str_contains($eventType, 'fail') || str_contains($eventType, 'error')) {
+            $type = 'error';
+        } elseif (str_contains($eventType, 'overdue') || str_contains($eventType, 'due') || str_contains($eventType, 'return') || str_contains($eventType, 'retest')) {
+            $type = 'warning';
+        } elseif (str_contains($eventType, 'approve') || str_contains($eventType, 'verify') || str_contains($eventType, 'complete')) {
+            $type = 'success';
+        }
+
+        return [
+            'id' => (string) $notification->id,
+            'title' => (string) ($payload['title'] ?? 'Notifikasi'),
+            'message' => (string) ($payload['message'] ?? ''),
+            'type' => $type,
+            'isRead' => $notification->read_at !== null,
+            'link' => $payload['link'] ?? null,
+            'createdAt' => optional($notification->created_at)->toIso8601String(),
+        ];
     }
 
     public function auditLogs(Request $request): JsonResponse

@@ -5,11 +5,7 @@ import PageHeader from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import {
-  getNotifications,
-  markAllNotificationsRead,
-  markNotificationRead,
-} from '@/services/mockApi';
+import notificationService from '@/services/notificationService';
 import { formatDateTime } from '@/utils/helpers';
 import type { Notification, NotificationType } from '@/types';
 
@@ -28,7 +24,7 @@ export default function NotificationCenter() {
   const loadNotifications = async () => {
     setLoading(true);
     try {
-      const data = await getNotifications();
+      const data = await notificationService.getAll();
       setNotifications(data);
     } finally {
       setLoading(false);
@@ -40,12 +36,12 @@ export default function NotificationCenter() {
   }, []);
 
   const handleMarkRead = async (id: string) => {
-    await markNotificationRead(id);
+    await notificationService.markAsRead(id);
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
   };
 
   const handleMarkAllRead = async () => {
-    await markAllNotificationsRead();
+    await notificationService.markAllAsRead();
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   };
 
