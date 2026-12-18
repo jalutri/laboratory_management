@@ -47,7 +47,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import * as mockApi from '@/services/mockApi';
+import equipmentService from '@/services/equipmentService';
 import { formatDate } from '@/utils/helpers';
 import type { Equipment, EquipmentStatus } from '@/types';
 
@@ -148,7 +148,7 @@ export default function EquipmentList() {
 
   const fetchSummaryCounts = useCallback(async () => {
     try {
-      const allRes = await mockApi.getEquipment({ page: 1, perPage: 1000 });
+      const allRes = await equipmentService.getAll({ page: 1, perPage: 1000 });
       const items = allRes.data;
       setSummaryCounts({
         total: items.length,
@@ -166,7 +166,7 @@ export default function EquipmentList() {
     setIsLoading(true);
     setError(null);
     try {
-      const response = await mockApi.getEquipment({
+      const response = await equipmentService.getAll({
         search: debouncedSearch || undefined,
         status: statusFilter !== 'all' ? statusFilter : undefined,
         category: categoryFilter !== 'all' ? categoryFilter : undefined,
@@ -212,7 +212,7 @@ export default function EquipmentList() {
   const onSubmit = async (values: RegisterEquipmentFormValues) => {
     setIsSubmitting(true);
     try {
-      await mockApi.createEquipment({
+      await equipmentService.create({
         name: values.name.trim(),
         category: values.category,
         manufacturer: values.manufacturer?.trim() || '',

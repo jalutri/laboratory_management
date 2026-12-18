@@ -14,11 +14,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  getCalibrationRecords,
-  getEquipmentById,
-  getMaintenanceRecords,
-} from '@/services/mockApi';
+import equipmentService, {
+  type EquipmentUsageLog,
+} from '@/services/equipmentService';
 import { formatDate } from '@/utils/helpers';
 import type { CalibrationRecord, Equipment, MaintenanceRecord } from '@/types';
 
@@ -27,20 +25,23 @@ export default function EquipmentDetail() {
   const [equipment, setEquipment] = useState<Equipment | null>(null);
   const [calibrations, setCalibrations] = useState<CalibrationRecord[]>([]);
   const [maintenance, setMaintenance] = useState<MaintenanceRecord[]>([]);
+  const [usageLogs, setUsageLogs] = useState<EquipmentUsageLog[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!id) return;
     setLoading(true);
     Promise.all([
-      getEquipmentById(id),
-      getCalibrationRecords(id),
-      getMaintenanceRecords(id),
+      equipmentService.getById(id),
+      equipmentService.getCalibrations(id),
+      equipmentService.getMaintenance(id),
+      equipmentService.getUsageHistory(id).catch(() => []),
     ])
-      .then(([eq, cal, maint]) => {
+      .then(([eq, cal, maint, usage]) => {
         setEquipment(eq);
         setCalibrations(cal);
         setMaintenance(maint);
+        setUsageLogs(usage);
       })
       .catch(() => setEquipment(null))
       .finally(() => setLoading(false));
@@ -62,21 +63,6 @@ export default function EquipmentDetail() {
       </div>
     );
   }
-
-  const usageLogs = [
-    {
-      date: '2025-01-14 09:30',
-      analyst: 'Sarah Johnson',
-      sampleCode: 'SMP-2025-0018',
-      purpose: 'Routine sample analysis',
-    },
-    {
-      date: '2025-01-12 14:15',
-      analyst: 'Dr. Ahmad Hidayat',
-      sampleCode: 'SMP-2025-0015',
-      purpose: 'Verification & QC check',
-    },
-  ];
 
   return (
     <div className="space-y-6">
@@ -280,19 +266,23 @@ export default function EquipmentDetail() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="space-y-4">
-                {usageLogs.map((u, idx) => (
-                  <div key={idx} className="flex items-start justify-between border-b pb-3 last:border-0">
-                    <div>
-                      <p className="font-medium text-sm">{u.purpose}</p>
-                      <p className="text-xs text-muted-foreground">
-                        Analyst: {u.analyst} • Sample: {u.sampleCode}
-                      </p>
+              {usageLogs.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No usage history recorded.</p>
+              ) : (
+                <div className="space-y-4">
+                  {usageLogs.map((u) => (
+                    <div key={u.id} className="flex items-start justify-between border-b pb-3 last:border-0">
+                      <div>
+                        <p className="font-medium text-sm">{u.purpose}</p>
+                        <p className="text-xs text-muted-foreground">
+                          Analyst: {u.analyst} • Sample: {u.sampleCode}
+                        </p>
+                      </div>
+                      <span className="text-xs text-muted-foreground">{formatDate(u.date)}</span>
                     </div>
-                    <span className="text-xs text-muted-foreground">{u.date}</span>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

@@ -53,25 +53,41 @@ class EquipmentService
         return DB::transaction(function () use ($data, $actor) {
             $equipment = Equipment::findOrFail($data['equipment_id']);
 
-            $calStatus = $data['result'] === 'fail' ? 'out_of_tolerance' : 'valid';
+            $today = now()->toDateString();
+            $soonThreshold = now()->addDays(14)->toDateString();
+            $nextDueDate = $data['next_due_date'];
+
+            if ($data['result'] === 'fail') {
+                $equipmentCalStatus = 'out_of_tolerance';
+                $recordStatus = 'expired';
+            } elseif ($nextDueDate < $today) {
+                $equipmentCalStatus = 'overdue';
+                $recordStatus = 'overdue';
+            } elseif ($nextDueDate <= $soonThreshold) {
+                $equipmentCalStatus = 'due_soon';
+                $recordStatus = 'due_soon';
+            } else {
+                $equipmentCalStatus = 'valid';
+                $recordStatus = 'valid';
+            }
 
             $record = CalibrationRecord::create([
                 'equipment_id' => $equipment->id,
                 'calibration_schedule_id' => $data['calibration_schedule_id'] ?? null,
                 'calibration_date' => $data['calibration_date'],
-                'next_due_date' => $data['next_due_date'],
+                'next_due_date' => $nextDueDate,
                 'performed_by' => $data['performed_by'],
                 'certificate_number' => $data['certificate_number'] ?? null,
                 'result' => $data['result'],
-                'status' => $calStatus,
+                'status' => $recordStatus,
                 'notes' => $data['notes'] ?? null,
                 'recorded_by' => $actor->id,
             ]);
 
             $equipment->update([
                 'last_calibration_date' => $data['calibration_date'],
-                'next_calibration_date' => $data['next_due_date'],
-                'calibration_status' => $calStatus,
+                'next_calibration_date' => $nextDueDate,
+                'calibration_status' => $equipmentCalStatus,
             ]);
 
             if (! empty($data['calibration_schedule_id'])) {
@@ -88,6 +104,25 @@ class EquipmentService
                 null,
                 $record->toArray()
             );
+
+            if ($equipmentCalStatus === 'out_of_tolerance') {
+                $this->notificationService->notifyRole(
+                    Role::SUPERVISOR,
+                    'calibration_failed',
+                    'Equipment Calibration Failed',
+                    "{$equipment->equipment_code} ({$equipment->name}) failed calibration and is out of tolerance.",
+                    "/equipment/{$equipment->id}"
+                );
+            } elseif ($equipmentCalStatus === 'due_soon' || $equipmentCalStatus === 'overdue') {
+                $isOverdue = $equipmentCalStatus === 'overdue';
+                $this->notificationService->notifyRole(
+                    Role::SUPERVISOR,
+                    $isOverdue ? 'calibration_overdue' : 'calibration_due_soon',
+                    $isOverdue ? 'Overdue Equipment Calibration' : 'Equipment Calibration Due Soon',
+                    "{$equipment->equipment_code} ({$equipment->name}) calibration is " . ($isOverdue ? 'overdue' : 'due soon') . " ({$nextDueDate}).",
+                    "/equipment/{$equipment->id}"
+                );
+            }
 
             return $record->load(['equipment', 'recorder']);
         });

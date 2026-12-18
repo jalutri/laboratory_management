@@ -1,10 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { Loader2, Plus, Search } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import StatusBadge from '@/components/StatusBadge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Table,
   TableBody,
@@ -13,9 +30,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { getCalibrationRecords } from '@/services/mockApi';
+import { Textarea } from '@/components/ui/textarea';
+import { useRole } from '@/contexts/RoleContext';
+import equipmentService from '@/services/equipmentService';
 import { formatDate } from '@/utils/helpers';
-import type { CalibrationRecord } from '@/types';
+import type { CalibrationRecord, Equipment } from '@/types';
 
 function daysUntil(dateStr: string): number {
   const target = new Date(dateStr).getTime();
@@ -24,21 +43,99 @@ function daysUntil(dateStr: string): number {
 }
 
 export default function CalibrationManagement() {
+  const { hasPermission } = useRole();
+  const canManage = hasPermission('equipment.manage');
+
   const [records, setRecords] = useState<CalibrationRecord[]>([]);
+  const [equipmentList, setEquipmentList] = useState<Equipment[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
-  useEffect(() => {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const nextYear = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+  const [equipmentId, setEquipmentId] = useState('');
+  const [calibrationDate, setCalibrationDate] = useState(today);
+  const [nextDueDate, setNextDueDate] = useState(nextYear);
+  const [performedBy, setPerformedBy] = useState('');
+  const [certificateNumber, setCertificateNumber] = useState('');
+  const [result, setResult] = useState<'pass' | 'fail' | 'conditional'>('pass');
+  const [notes, setNotes] = useState('');
+
+  const loadData = useCallback(async () => {
     setLoading(true);
-    getCalibrationRecords()
-      .then((data) => {
-        const sorted = [...data].sort(
-          (a, b) => new Date(a.nextDueDate).getTime() - new Date(b.nextDueDate).getTime()
-        );
-        setRecords(sorted);
-      })
-      .finally(() => setLoading(false));
+    try {
+      const [calData, eqRes] = await Promise.all([
+        equipmentService.getCalibrations(),
+        equipmentService.getAll({ page: 1, perPage: 200 }).catch(() => null),
+      ]);
+      const sorted = [...calData].sort(
+        (a, b) => new Date(a.nextDueDate).getTime() - new Date(b.nextDueDate).getTime()
+      );
+      setRecords(sorted);
+      if (eqRes) {
+        setEquipmentList(eqRes.data);
+      }
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleOpenDialog = () => {
+    setFormError(null);
+    setEquipmentId(equipmentList[0]?.id ?? '');
+    setCalibrationDate(today);
+    setNextDueDate(nextYear);
+    setPerformedBy('');
+    setCertificateNumber('');
+    setResult('pass');
+    setNotes('');
+    setDialogOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!equipmentId || !calibrationDate || !nextDueDate || !performedBy.trim()) {
+      setFormError('Equipment, calibration dates, and performed by are required.');
+      return;
+    }
+    if (new Date(nextDueDate) <= new Date(calibrationDate)) {
+      setFormError('Next due date must be after calibration date.');
+      return;
+    }
+
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      await equipmentService.createCalibration({
+        equipmentId,
+        calibrationDate,
+        nextDueDate,
+        performedBy: performedBy.trim(),
+        certificateNumber: certificateNumber.trim() || undefined,
+        result,
+        notes: notes.trim() || undefined,
+      });
+      setDialogOpen(false);
+      await loadData();
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Failed to save calibration record.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const filtered = records.filter(
     (r) =>
@@ -59,6 +156,13 @@ export default function CalibrationManagement() {
       <PageHeader
         title="Calibration Management"
         description="Monitor calibration schedules, certificates, and upcoming due dates"
+        actions={
+          canManage ? (
+            <Button onClick={handleOpenDialog} className="bg-teal-600 hover:bg-teal-700 text-white">
+              <Plus className="mr-2 h-4 w-4" /> Record Calibration
+            </Button>
+          ) : undefined
+        }
       />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -159,6 +263,112 @@ export default function CalibrationManagement() {
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle>Record Calibration</DialogTitle>
+            <DialogDescription>
+              Log calibration certificate and automatically update equipment due date.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {formError && (
+              <div className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                {formError}
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <Label>Equipment *</Label>
+              <Select value={equipmentId} onValueChange={setEquipmentId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select equipment" />
+                </SelectTrigger>
+                <SelectContent>
+                  {equipmentList.map((eq) => (
+                    <SelectItem key={eq.id} value={eq.id}>
+                      {eq.equipmentCode} — {eq.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label>Calibration Date *</Label>
+                <Input
+                  type="date"
+                  value={calibrationDate}
+                  onChange={(e) => setCalibrationDate(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Next Due Date *</Label>
+                <Input
+                  type="date"
+                  value={nextDueDate}
+                  onChange={(e) => setNextDueDate(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label>Performed By *</Label>
+                <Input
+                  placeholder="e.g. KAN / Internal Lab"
+                  value={performedBy}
+                  onChange={(e) => setPerformedBy(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Certificate Number</Label>
+                <Input
+                  placeholder="e.g. CAL-2026-001"
+                  value={certificateNumber}
+                  onChange={(e) => setCertificateNumber(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Result *</Label>
+              <Select
+                value={result}
+                onValueChange={(v) => setResult(v as 'pass' | 'fail' | 'conditional')}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="pass">Pass (Valid)</SelectItem>
+                  <SelectItem value="conditional">Conditional</SelectItem>
+                  <SelectItem value="fail">Fail (Out of Tolerance)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Notes</Label>
+              <Textarea
+                rows={2}
+                placeholder="Optional calibration remarks..."
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={submitting} className="bg-teal-600 hover:bg-teal-700 text-white">
+                {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Save Calibration
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
