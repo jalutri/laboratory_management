@@ -30,7 +30,7 @@ class AuditLogService
             'previous_value' => $previousValue,
             'new_value' => $newValue,
             'reason' => $reason,
-            'ip_address' => $ipAddress,
+            'ip_address' => $ipAddress ?? request()?->ip(),
             'created_at' => now(),
         ]);
     }

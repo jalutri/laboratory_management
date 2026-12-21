@@ -11,6 +11,7 @@ class AuditLogResource extends JsonResource
         return [
             'id' => (string) $this->id,
             'user' => $this->user_name,
+            'userName' => $this->user_name,
             'userRole' => $this->user_role,
             'module' => $this->module,
             'action' => $this->action,
@@ -22,6 +23,7 @@ class AuditLogResource extends JsonResource
             'reason' => $this->reason,
             'ipAddress' => $this->ip_address,
             'timestamp' => $this->created_at?->toIso8601String(),
+            'createdAt' => $this->created_at?->toIso8601String(),
         ];
     }
 }

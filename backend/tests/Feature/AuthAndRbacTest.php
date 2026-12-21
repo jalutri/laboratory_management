@@ -259,4 +259,43 @@ class AuthAndRbacTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('data.recipientCount', $activeCount);
     }
+
+    public function test_audit_logs_list_search_detail_and_export(): void
+    {
+        $admin = User::where('email', 'budi.p@bmi.co.id')->firstOrFail();
+        $analyst = User::where('email', 'sarah.j@bmi.co.id')->firstOrFail();
+
+        $this->actingAs($admin)
+            ->postJson('/api/notifications/send', [
+                'target_type' => 'users',
+                'user_ids' => [$analyst->id],
+                'title' => 'Audit Trigger',
+                'message' => 'Testing audit log',
+                'type' => 'info',
+            ])
+            ->assertCreated();
+
+        $listRes = $this->actingAs($admin)
+            ->getJson('/api/audit-logs?module=Notifications&search=Audit+Trigger&perPage=10')
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $logId = $listRes->json('data.0.id');
+        $this->assertNotNull($logId);
+        $this->assertNotNull($listRes->json('data.0.userName'));
+        $this->assertNotNull($listRes->json('data.0.createdAt'));
+
+        $this->actingAs($admin)
+            ->getJson("/api/audit-logs/{$logId}")
+            ->assertOk()
+            ->assertJsonPath('data.module', 'Notifications');
+
+        $this->actingAs($admin)
+            ->get('/api/audit-logs/export?module=Notifications')
+            ->assertOk();
+
+        $this->actingAs($analyst)
+            ->getJson('/api/audit-logs/export')
+            ->assertForbidden();
+    }
 }

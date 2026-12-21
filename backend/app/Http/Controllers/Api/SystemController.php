@@ -307,9 +307,27 @@ class SystemController extends Controller
     {
         Gate::authorize('view-audit-logs');
 
-        $logs = AuditLog::when($request->filled('module'), fn ($q) => $q->where('module', $request->string('module')))
+        $module = trim((string) $request->input('module', ''));
+        $search = trim((string) $request->input('search', ''));
+        $perPage = $request->integer('perPage', $request->integer('per_page', 15));
+
+        $logs = AuditLog::when($module !== '' && $module !== 'all', fn ($q) => $q->where('module', $module))
+            ->when($request->filled('action'), fn ($q) => $q->where('action', $request->string('action')))
+            ->when($request->filled('startDate'), fn ($q) => $q->whereDate('created_at', '>=', $request->date('startDate')))
+            ->when($request->filled('endDate'), fn ($q) => $q->whereDate('created_at', '<=', $request->date('endDate')))
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('user_name', 'like', "%{$search}%")
+                        ->orWhere('user_role', 'like', "%{$search}%")
+                        ->orWhere('module', 'like', "%{$search}%")
+                        ->orWhere('action', 'like', "%{$search}%")
+                        ->orWhere('description', 'like', "%{$search}%")
+                        ->orWhere('ip_address', 'like', "%{$search}%");
+                });
+            })
             ->latest('created_at')
-            ->paginate($request->integer('per_page', 20));
+            ->latest('id')
+            ->paginate($perPage);
 
         return response()->json([
             'success' => true,
@@ -322,6 +340,54 @@ class SystemController extends Controller
                 'total' => $logs->total(),
             ],
         ]);
+    }
+
+    public function showAuditLog(AuditLog $auditLog): JsonResponse
+    {
+        Gate::authorize('view-audit-logs');
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Audit log retrieved.',
+            'data' => new AuditLogResource($auditLog),
+        ]);
+    }
+
+    public function exportAuditLogs(Request $request)
+    {
+        Gate::authorize('view-audit-logs');
+
+        $module = trim((string) $request->input('module', ''));
+        $logs = AuditLog::when($module !== '' && $module !== 'all', fn ($q) => $q->where('module', $module))
+            ->when($request->filled('startDate'), fn ($q) => $q->whereDate('created_at', '>=', $request->date('startDate')))
+            ->when($request->filled('endDate'), fn ($q) => $q->whereDate('created_at', '<=', $request->date('endDate')))
+            ->latest('created_at')
+            ->latest('id')
+            ->get();
+
+        $headers = [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="audit-logs.csv"',
+        ];
+
+        return response()->streamDownload(function () use ($logs) {
+            $handle = fopen('php://output', 'w');
+            fputcsv($handle, ['ID', 'Timestamp', 'User', 'Role', 'Module', 'Action', 'Description', 'Reason', 'IP Address']);
+            foreach ($logs as $log) {
+                fputcsv($handle, [
+                    $log->id,
+                    optional($log->created_at)->toIso8601String(),
+                    $log->user_name,
+                    $log->user_role,
+                    $log->module,
+                    $log->action,
+                    $log->description,
+                    $log->reason,
+                    $log->ip_address,
+                ]);
+            }
+            fclose($handle);
+        }, 'audit-logs.csv', $headers);
     }
 
     public function masterData(): JsonResponse
@@ -346,7 +412,7 @@ class SystemController extends Controller
         ]);
     }
 
-    public function storeSpecificationVersion(Request $request): JsonResponse
+    public function storeSpecificationVersion(Request $request, AuditLogService $auditLogService): JsonResponse
     {
         Gate::authorize('manage-master-data');
 
@@ -372,6 +438,16 @@ class SystemController extends Controller
             'version' => $latestVersion + 1,
             'is_active' => true,
         ]));
+
+        $auditLogService->record(
+            $request->user(),
+            'System',
+            'create_specification',
+            "Created specification v{$spec->version} ({$spec->standard_label}).",
+            $spec,
+            null,
+            $spec->only(['test_parameter_id', 'version', 'standard_label'])
+        );
 
         return response()->json([
             'success' => true,

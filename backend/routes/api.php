@@ -103,6 +103,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('/notifications/{id}/read', [SystemController::class, 'markNotificationRead']);
     Route::post('/notifications/mark-all-read', [SystemController::class, 'markAllNotificationsRead']);
     Route::get('/audit-logs', [SystemController::class, 'auditLogs']);
+    Route::get('/audit-logs/export', [SystemController::class, 'exportAuditLogs']);
+    Route::get('/audit-logs/{auditLog}', [SystemController::class, 'showAuditLog']);
     Route::get('/master-data', [SystemController::class, 'masterData']);
     Route::post('/master-data/specifications', [SystemController::class, 'storeSpecificationVersion']);
 });

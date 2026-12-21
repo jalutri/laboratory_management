@@ -7,6 +7,7 @@ use App\Http\Requests\Equipment\StoreEquipmentRequest;
 use App\Http\Resources\EquipmentResource;
 use App\Models\Equipment;
 use App\Models\TestResult;
+use App\Services\AuditLogService;
 use App\Services\EquipmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -76,7 +77,7 @@ class EquipmentController extends Controller
         ]);
     }
 
-    public function update(Request $request, Equipment $equipment): JsonResponse
+    public function update(Request $request, Equipment $equipment, AuditLogService $auditLogService): JsonResponse
     {
         $this->authorize('update', $equipment);
 
@@ -95,16 +96,28 @@ class EquipmentController extends Controller
             'notes' => ['nullable', 'string'],
         ]);
 
+        $previous = $equipment->only(array_keys($validated));
         $equipment->update($validated);
+        $fresh = $equipment->fresh(['category', 'responsiblePerson']);
+
+        $auditLogService->record(
+            $request->user(),
+            'Equipment',
+            'update_equipment',
+            "Updated equipment {$equipment->equipment_code} ({$equipment->name}).",
+            $equipment,
+            $previous,
+            $fresh->only(array_keys($validated))
+        );
 
         return response()->json([
             'success' => true,
             'message' => 'Equipment updated.',
-            'data' => new EquipmentResource($equipment->fresh(['category', 'responsiblePerson'])),
+            'data' => new EquipmentResource($fresh),
         ]);
     }
 
-    public function destroy(Equipment $equipment): JsonResponse
+    public function destroy(Request $request, Equipment $equipment, AuditLogService $auditLogService): JsonResponse
     {
         $this->authorize('delete', $equipment);
 
@@ -115,7 +128,21 @@ class EquipmentController extends Controller
             ], 422);
         }
 
+        $previous = $equipment->only(['equipment_code', 'name', 'serial_number', 'status']);
+        $code = $equipment->equipment_code;
+        $name = $equipment->name;
+        $equipmentId = $equipment->id;
         $equipment->delete();
+
+        $auditLogService->record(
+            $request->user(),
+            'Equipment',
+            'delete_equipment',
+            "Deleted equipment {$code} ({$name}) [ID {$equipmentId}].",
+            null,
+            $previous,
+            null
+        );
 
         return response()->json([
             'success' => true,

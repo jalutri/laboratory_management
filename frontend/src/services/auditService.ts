@@ -5,6 +5,9 @@ export interface AuditQueryParams {
   module?: string;
   userId?: string;
   action?: string;
+  search?: string;
+  startDate?: string;
+  endDate?: string;
   page?: number;
   perPage?: number;
 }
