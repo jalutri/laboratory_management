@@ -56,14 +56,29 @@ class EquipmentService
         return DB::transaction(function () use ($data, $actor, $attachment) {
             $equipment = Equipment::findOrFail($data['equipment_id']);
 
-            $recordStatus = $data['result'] === 'fail' ? 'expired' : 'valid';
-            $eqCalStatus = $data['result'] === 'fail' ? 'out_of_tolerance' : 'valid';
+            $today = now()->toDateString();
+            $soonThreshold = now()->addDays(14)->toDateString();
+            $nextDueDate = $data['next_due_date'];
+
+            if ($data['result'] === 'fail') {
+                $equipmentCalStatus = 'out_of_tolerance';
+                $recordStatus = 'expired';
+            } elseif ($nextDueDate < $today) {
+                $equipmentCalStatus = 'overdue';
+                $recordStatus = 'overdue';
+            } elseif ($nextDueDate <= $soonThreshold) {
+                $equipmentCalStatus = 'due_soon';
+                $recordStatus = 'due_soon';
+            } else {
+                $equipmentCalStatus = 'valid';
+                $recordStatus = 'valid';
+            }
 
             $record = CalibrationRecord::create([
                 'equipment_id' => $equipment->id,
                 'calibration_schedule_id' => $data['calibration_schedule_id'] ?? null,
                 'calibration_date' => $data['calibration_date'],
-                'next_due_date' => $data['next_due_date'],
+                'next_due_date' => $nextDueDate,
                 'performed_by' => $data['performed_by'],
                 'certificate_number' => $data['certificate_number'] ?? null,
                 'result' => $data['result'],
@@ -78,8 +93,8 @@ class EquipmentService
 
             $equipment->update([
                 'last_calibration_date' => $data['calibration_date'],
-                'next_calibration_date' => $data['next_due_date'],
-                'calibration_status' => $eqCalStatus,
+                'next_calibration_date' => $nextDueDate,
+                'calibration_status' => $equipmentCalStatus,
             ]);
 
             if (! empty($data['calibration_schedule_id'])) {
@@ -97,75 +112,26 @@ class EquipmentService
                 $record->toArray()
             );
 
-            return $record->load(['equipment', 'recorder', 'attachments']);
-        });
-    }
-
-    public function updateCalibration(CalibrationRecord $record, array $data, User $actor, ?UploadedFile $attachment = null): CalibrationRecord
-    {
-        return DB::transaction(function () use ($record, $data, $actor, $attachment) {
-            unset($data['attachment']);
-            $previous = $record->toArray();
-
-            if (isset($data['result'])) {
-                $data['status'] = $data['result'] === 'fail' ? 'expired' : 'valid';
+            if ($equipmentCalStatus === 'out_of_tolerance') {
+                $this->notificationService->notifyRole(
+                    Role::SUPERVISOR,
+                    'calibration_failed',
+                    'Equipment Calibration Failed',
+                    "{$equipment->equipment_code} ({$equipment->name}) failed calibration and is out of tolerance.",
+                    "/equipment/{$equipment->id}"
+                );
+            } elseif ($equipmentCalStatus === 'due_soon' || $equipmentCalStatus === 'overdue') {
+                $isOverdue = $equipmentCalStatus === 'overdue';
+                $this->notificationService->notifyRole(
+                    Role::SUPERVISOR,
+                    $isOverdue ? 'calibration_overdue' : 'calibration_due_soon',
+                    $isOverdue ? 'Overdue Equipment Calibration' : 'Equipment Calibration Due Soon',
+                    "{$equipment->equipment_code} ({$equipment->name}) calibration is " . ($isOverdue ? 'overdue' : 'due soon') . " ({$nextDueDate}).",
+                    "/equipment/{$equipment->id}"
+                );
             }
 
-            $record->update($data);
-
-            if ($attachment) {
-                $this->storeAttachment($record, $attachment, $actor, "calibrations/{$record->id}");
-            }
-
-            $equipment = $record->equipment;
-            if ($equipment) {
-                $eqUpdates = [];
-                if (isset($data['calibration_date'])) {
-                    $eqUpdates['last_calibration_date'] = $data['calibration_date'];
-                }
-                if (isset($data['next_due_date'])) {
-                    $eqUpdates['next_calibration_date'] = $data['next_due_date'];
-                }
-                if (isset($data['result'])) {
-                    $eqUpdates['calibration_status'] = $data['result'] === 'fail' ? 'out_of_tolerance' : 'valid';
-                }
-                if (! empty($eqUpdates)) {
-                    $equipment->update($eqUpdates);
-                }
-            }
-
-            $this->auditLogService->record(
-                $actor,
-                'Equipment',
-                'update_calibration',
-                "Updated calibration record #{$record->id}.",
-                $record,
-                $previous,
-                $record->fresh()->toArray()
-            );
-
-            return $record->fresh(['equipment', 'recorder', 'attachments']);
-        });
-    }
-
-    public function deleteCalibration(CalibrationRecord $record, User $actor): void
-    {
-        DB::transaction(function () use ($record, $actor) {
-            $previous = $record->toArray();
-            foreach ($record->attachments as $att) {
-                Storage::disk('local')->delete($att->file_path);
-                $att->delete();
-            }
-            $record->delete();
-
-            $this->auditLogService->record(
-                $actor,
-                'Equipment',
-                'delete_calibration',
-                "Deleted calibration record #{$previous['id']}.",
-                null,
-                $previous
-            );
+            return $record->load(['equipment', 'recorder']);
         });
     }
 

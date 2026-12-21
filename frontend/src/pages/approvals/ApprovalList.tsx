@@ -23,7 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import * as mockApi from '@/services/mockApi';
+import approvalService from '@/services/approvalService';
 import { useRole } from '@/contexts/RoleContext';
 import { formatDate } from '@/utils/helpers';
 import type { ApprovalRecord, ApprovalStatus, UserRole } from '@/types';
@@ -77,7 +77,7 @@ export default function ApprovalList() {
         activeTab === 'all' ? undefined : activeTab;
 
       if (debouncedSearch) {
-        const response = await mockApi.getApprovalRecords({
+        const response = await approvalService.getAll({
           status: statusFilter,
           page: 1,
           perPage: 1000,
@@ -99,7 +99,7 @@ export default function ApprovalList() {
         setTotalPages(computedLastPage);
         setTotalRecords(total);
       } else {
-        const response = await mockApi.getApprovalRecords({
+        const response = await approvalService.getAll({
           status: statusFilter,
           page,
           perPage: PER_PAGE,

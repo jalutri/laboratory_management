@@ -16,11 +16,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
-import {
-  getNotifications,
-  markAllNotificationsRead,
-  markNotificationRead,
-} from '@/services/mockApi';
+import notificationService from '@/services/notificationService';
 import { cn } from '@/lib/utils';
 import type { Notification, NotificationType } from '@/types';
 
@@ -76,7 +72,7 @@ export function NotificationPanel({
   const loadNotifications = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await getNotifications();
+      const data = await notificationService.getAll();
       const sorted = [...data].sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
@@ -98,7 +94,7 @@ export function NotificationPanel({
   const handleMarkAllRead = async () => {
     setMarkingAll(true);
     try {
-      await markAllNotificationsRead();
+      await notificationService.markAllAsRead();
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
       onUnreadCountChange?.(0);
     } finally {
@@ -109,7 +105,7 @@ export function NotificationPanel({
   const handleNotificationClick = async (notification: Notification) => {
     if (!notification.isRead) {
       try {
-        await markNotificationRead(notification.id);
+        await notificationService.markAsRead(notification.id);
         setNotifications((prev) => {
           const updated = prev.map((n) =>
             n.id === notification.id ? { ...n, isRead: true } : n

@@ -4,7 +4,7 @@ import { Bell, Check, ChevronDown, Clock, LogOut, Menu, Search, Shield } from 'l
 import { useSidebar } from '@/contexts/SidebarContext';
 import { useRole } from '@/contexts/RoleContext';
 import { useAuth } from '@/contexts/AuthContext';
-import { getNotifications } from '@/services/mockApi';
+import notificationService from '@/services/notificationService';
 import NotificationPanel from '@/components/NotificationPanel';
 import {
   DropdownMenu,
@@ -78,7 +78,8 @@ export function Header() {
 
   useEffect(() => {
     let active = true;
-    getNotifications()
+    notificationService
+      .getAll()
       .then((list) => {
         if (active) {
           setUnreadCount(list.filter((n) => !n.isRead).length);
