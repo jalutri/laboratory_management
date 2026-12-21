@@ -35,33 +35,47 @@ export default function AppRoutes() {
         <Route element={<AppLayout />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/samples" element={<SampleList />} />
+          <Route element={<ProtectedRoute requiredPermission="samples.view" />}>
+            <Route path="/samples" element={<SampleList />} />
+            <Route path="/samples/:id" element={<SampleDetail />} />
+          </Route>
           <Route element={<ProtectedRoute requiredPermission="samples.create" />}>
             <Route path="/samples/register" element={<SampleRegister />} />
           </Route>
-          <Route path="/samples/:id" element={<SampleDetail />} />
-          <Route path="/testing" element={<TestingOverview />} />
-          <Route element={<ProtectedRoute requiredPermission="testing.create" />}>
+          <Route element={<ProtectedRoute requiredPermission="testing.view" />}>
+            <Route path="/testing" element={<TestingOverview />} />
             <Route path="/testing/microbiology" element={<MicrobiologyTesting />} />
             <Route path="/testing/chemical-physical" element={<ChemicalPhysicalTesting />} />
+            <Route path="/testing/:id" element={<TestResultDetail />} />
           </Route>
-          <Route path="/testing/:id" element={<TestResultDetail />} />
-          <Route path="/approvals" element={<ApprovalList />} />
-          <Route path="/approvals/history" element={<ApprovalHistory />} />
-          <Route path="/approvals/:id" element={<ApprovalDetail />} />
-          <Route path="/equipment" element={<EquipmentList />} />
-          <Route path="/equipment/calibration" element={<CalibrationManagement />} />
-          <Route path="/equipment/maintenance" element={<MaintenanceManagement />} />
-          <Route path="/equipment/:id" element={<EquipmentDetail />} />
-          <Route path="/reports" element={<ReportList />} />
-          <Route path="/reports/archive" element={<ReportArchive />} />
-          <Route path="/reports/:id" element={<ReportDetail />} />
+          <Route element={<ProtectedRoute requiredPermission="approvals.view" />}>
+            <Route path="/approvals" element={<ApprovalList />} />
+            <Route path="/approvals/history" element={<ApprovalHistory />} />
+            <Route path="/approvals/:id" element={<ApprovalDetail />} />
+          </Route>
+          <Route element={<ProtectedRoute requiredPermission="equipment.view" />}>
+            <Route path="/equipment" element={<EquipmentList />} />
+            <Route path="/equipment/calibration" element={<CalibrationManagement />} />
+            <Route path="/equipment/maintenance" element={<MaintenanceManagement />} />
+            <Route path="/equipment/:id" element={<EquipmentDetail />} />
+          </Route>
+          <Route element={<ProtectedRoute requiredPermission="reports.view" />}>
+            <Route path="/reports" element={<ReportList />} />
+            <Route path="/reports/archive" element={<ReportArchive />} />
+            <Route path="/reports/:id" element={<ReportDetail />} />
+          </Route>
+          <Route path="/admin/notifications" element={<NotificationCenter />} />
           <Route element={<ProtectedRoute requiredPermission="users.view" />}>
             <Route path="/admin/users" element={<UserManagement />} />
+          </Route>
+          <Route element={<ProtectedRoute requiredPermission="roles.manage" />}>
             <Route path="/admin/roles" element={<RoleManagement />} />
+          </Route>
+          <Route element={<ProtectedRoute requiredPermission="master_data.view" />}>
             <Route path="/admin/master-data" element={<MasterDataManagement />} />
+          </Route>
+          <Route element={<ProtectedRoute requiredPermission="audit.view" />}>
             <Route path="/admin/audit-log" element={<AuditLog />} />
-            <Route path="/admin/notifications" element={<NotificationCenter />} />
           </Route>
         </Route>
       </Route>

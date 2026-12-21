@@ -54,7 +54,7 @@ class TestResultPolicy
             TestResult::STATUS_DRAFT,
             TestResult::STATUS_RETURNED_BY_SUPERVISOR,
             TestResult::STATUS_RETURNED_BY_MANAGER,
-        ], true) && ((int) $testResult->analyst_id === (int) $user->id || $user->hasRole(Role::SUPERVISOR));
+        ], true) && (int) $testResult->analyst_id === (int) $user->id;
     }
 
     /**

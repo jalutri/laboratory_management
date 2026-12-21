@@ -17,12 +17,13 @@ const RoleContext = createContext<RoleContextType | undefined>(undefined);
  * Authorization is determined strictly by the mapped LIMS role,
  * completely separate from SSO identity authentication.
  */
-const rolePermissions: Record<UserRole, string[]> = {
-  viewer: ['samples.view', 'testing.view', 'equipment.view', 'reports.view'],
+export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, string[]> = {
+  viewer: ['samples.view', 'equipment.view', 'reports.view'],
   analyst: [
     'samples.view',
     'samples.create',
     'samples.edit',
+    'samples.delete',
     'testing.view',
     'testing.create',
     'testing.edit',
@@ -31,58 +32,42 @@ const rolePermissions: Record<UserRole, string[]> = {
   ],
   supervisor: [
     'samples.view',
-    'samples.create',
-    'samples.edit',
     'testing.view',
-    'testing.create',
-    'testing.edit',
     'testing.verify',
     'approvals.view',
     'approvals.verify',
     'equipment.view',
     'equipment.manage',
+    'equipment.delete',
     'reports.view',
-    'reports.create',
+    'master_data.view',
+    'audit.view',
   ],
   manager: [
     'samples.view',
-    'samples.create',
-    'samples.edit',
     'testing.view',
-    'testing.create',
-    'testing.edit',
-    'testing.verify',
     'approvals.view',
     'approvals.approve',
     'equipment.view',
-    'equipment.manage',
     'reports.view',
     'reports.create',
     'reports.approve',
+    'master_data.view',
+    'audit.view',
   ],
   admin: [
     'samples.view',
-    'samples.create',
-    'samples.edit',
-    'samples.delete',
-    'testing.view',
-    'testing.create',
-    'testing.edit',
-    'testing.verify',
-    'approvals.view',
-    'approvals.approve',
     'equipment.view',
     'equipment.manage',
     'equipment.delete',
     'reports.view',
-    'reports.create',
-    'reports.approve',
     'users.view',
     'users.manage',
     'roles.manage',
+    'master_data.view',
     'master_data.manage',
     'audit.view',
-    'system.manage',
+    'notifications.send',
   ],
 };
 
@@ -113,7 +98,7 @@ export function RoleProvider({ children }: { children: React.ReactNode }) {
       if (authenticatedUser?.permissions && authenticatedUser.role === currentRole) {
         return authenticatedUser.permissions.includes(action);
       }
-      return rolePermissions[currentRole]?.includes(action) ?? false;
+      return DEFAULT_ROLE_PERMISSIONS[currentRole]?.includes(action) ?? false;
     },
     [authenticatedUser, currentRole]
   );

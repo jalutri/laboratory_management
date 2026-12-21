@@ -36,8 +36,10 @@ class RoleAndPermissionSeeder extends Seeder
             ['name' => 'users.view', 'display_name' => 'View Users', 'module' => 'Users'],
             ['name' => 'users.manage', 'display_name' => 'Manage Users', 'module' => 'Users'],
             ['name' => 'roles.manage', 'display_name' => 'Manage Roles & Permissions', 'module' => 'System'],
+            ['name' => 'master_data.view', 'display_name' => 'View Master Data', 'module' => 'System'],
             ['name' => 'master_data.manage', 'display_name' => 'Manage Master Data', 'module' => 'System'],
             ['name' => 'audit.view', 'display_name' => 'View Audit Logs', 'module' => 'System'],
+            ['name' => 'notifications.send', 'display_name' => 'Send Notifications', 'module' => 'System'],
         ];
 
         $permissionMap = [];
@@ -51,7 +53,7 @@ class RoleAndPermissionSeeder extends Seeder
                 'display_name' => 'Laboratory Analyst',
                 'description' => 'Registers samples, executes laboratory tests, and submits test results.',
                 'permissions' => [
-                    'samples.view', 'samples.create', 'samples.edit',
+                    'samples.view', 'samples.create', 'samples.edit', 'samples.delete',
                     'testing.view', 'testing.create', 'testing.edit',
                     'equipment.view',
                     'reports.view',
@@ -61,11 +63,13 @@ class RoleAndPermissionSeeder extends Seeder
                 'display_name' => 'Laboratory Supervisor',
                 'description' => 'Verifies or returns submitted test results and manages laboratory equipment.',
                 'permissions' => [
-                    'samples.view', 'samples.create', 'samples.edit',
-                    'testing.view', 'testing.create', 'testing.edit', 'testing.verify',
+                    'samples.view',
+                    'testing.view', 'testing.verify',
                     'approvals.view', 'approvals.verify',
-                    'equipment.view', 'equipment.manage',
-                    'reports.view', 'reports.create',
+                    'equipment.view', 'equipment.manage', 'equipment.delete',
+                    'reports.view',
+                    'master_data.view',
+                    'audit.view',
                 ],
             ],
             Role::MANAGER => [
@@ -77,6 +81,7 @@ class RoleAndPermissionSeeder extends Seeder
                     'approvals.view', 'approvals.approve',
                     'equipment.view',
                     'reports.view', 'reports.create', 'reports.approve',
+                    'master_data.view',
                     'audit.view',
                 ],
             ],
@@ -84,20 +89,19 @@ class RoleAndPermissionSeeder extends Seeder
                 'display_name' => 'System Administrator',
                 'description' => 'Manages users, roles, master data, and system configuration without test approval authority.',
                 'permissions' => [
-                    'samples.view', 'samples.create', 'samples.edit', 'samples.delete',
-                    'testing.view',
+                    'samples.view',
                     'equipment.view', 'equipment.manage', 'equipment.delete',
                     'reports.view',
                     'users.view', 'users.manage',
-                    'roles.manage', 'master_data.manage', 'audit.view',
+                    'roles.manage', 'master_data.view', 'master_data.manage', 'audit.view',
+                    'notifications.send',
                 ],
             ],
             Role::VIEWER => [
                 'display_name' => 'Viewer',
-                'description' => 'Read-only laboratory visibility across samples, test results, equipment, and reports.',
+                'description' => 'Read-only laboratory visibility across samples, equipment, and reports.',
                 'permissions' => [
                     'samples.view',
-                    'testing.view',
                     'equipment.view',
                     'reports.view',
                 ],

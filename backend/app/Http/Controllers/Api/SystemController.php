@@ -21,9 +21,12 @@ use App\Models\TestRequestParameter;
 use App\Models\TestResult;
 use App\Models\Unit;
 use App\Models\User;
+use App\Notifications\LimsEventNotification;
+use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Notification;
 
 class SystemController extends Controller
 {
@@ -196,6 +199,72 @@ class SystemController extends Controller
         ]);
     }
 
+    public function sendNotification(Request $request, AuditLogService $auditLogService): JsonResponse
+    {
+        Gate::authorize('send-notifications');
+
+        $validated = $request->validate([
+            'target_type' => ['required', 'in:all,roles,users'],
+            'roles' => ['required_if:target_type,roles', 'array', 'min:1'],
+            'roles.*' => ['string', 'exists:roles,name'],
+            'user_ids' => ['required_if:target_type,users', 'array', 'min:1'],
+            'user_ids.*' => ['integer', 'exists:users,id'],
+            'title' => ['required', 'string', 'max:150'],
+            'message' => ['required', 'string', 'max:2000'],
+            'type' => ['required', 'in:info,warning,success,error'],
+            'link' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $query = User::where('is_active', true);
+
+        if ($validated['target_type'] === 'roles') {
+            $query->whereHas('role', fn ($q) => $q->whereIn('name', $validated['roles']));
+        } elseif ($validated['target_type'] === 'users') {
+            $query->whereIn('id', $validated['user_ids']);
+        }
+
+        $recipients = $query->get();
+
+        if ($recipients->isNotEmpty()) {
+            Notification::send(
+                $recipients,
+                new LimsEventNotification(
+                    $validated['type'],
+                    $validated['title'],
+                    $validated['message'],
+                    $validated['link'] ?? null,
+                    [
+                        'sent_by' => $request->user()->id,
+                        'target_type' => $validated['target_type'],
+                    ]
+                )
+            );
+        }
+
+        $auditLogService->record(
+            $request->user(),
+            'Notifications',
+            'send_notification',
+            "Sent notification '{$validated['title']}' to {$recipients->count()} user(s).",
+            null,
+            null,
+            [
+                'target_type' => $validated['target_type'],
+                'roles' => $validated['roles'] ?? [],
+                'user_ids' => $validated['user_ids'] ?? [],
+                'recipient_count' => $recipients->count(),
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => "Notification sent to {$recipients->count()} recipient(s).",
+            'data' => [
+                'recipientCount' => $recipients->count(),
+            ],
+        ], 201);
+    }
+
     public function markAllNotificationsRead(Request $request): JsonResponse
     {
         $request->user()->unreadNotifications->markAsRead();
@@ -213,7 +282,9 @@ class SystemController extends Controller
         $eventType = strtolower((string) ($payload['event_type'] ?? ''));
 
         $type = 'info';
-        if (str_contains($eventType, 'reject') || str_contains($eventType, 'fail') || str_contains($eventType, 'error')) {
+        if (in_array($eventType, ['info', 'warning', 'success', 'error'], true)) {
+            $type = $eventType;
+        } elseif (str_contains($eventType, 'reject') || str_contains($eventType, 'fail') || str_contains($eventType, 'error')) {
             $type = 'error';
         } elseif (str_contains($eventType, 'overdue') || str_contains($eventType, 'due') || str_contains($eventType, 'return') || str_contains($eventType, 'retest')) {
             $type = 'warning';
@@ -255,6 +326,8 @@ class SystemController extends Controller
 
     public function masterData(): JsonResponse
     {
+        Gate::authorize('view-master-data');
+
         return response()->json([
             'success' => true,
             'message' => 'Master data retrieved.',

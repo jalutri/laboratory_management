@@ -233,8 +233,8 @@ export function Header() {
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={async () => {
+                navigate('/login', { replace: true, state: null });
                 await logout();
-                navigate('/login');
               }}
               className="cursor-pointer text-red-600 focus:text-red-700"
             >

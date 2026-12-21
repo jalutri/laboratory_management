@@ -88,7 +88,7 @@ class AuthAndRbacTest extends TestCase
 
     public function test_seeded_relational_data_integrity(): void
     {
-        $this->assertDatabaseCount('roles', 4);
+        $this->assertDatabaseCount('roles', 5);
         $this->assertDatabaseCount('material_types', 3);
         $this->assertDatabaseCount('samples', 2);
         $this->assertDatabaseCount('test_results', 2);
@@ -101,5 +101,162 @@ class AuthAndRbacTest extends TestCase
 
         $sample = Sample::with('testRequests.parameters')->firstOrFail();
         $this->assertGreaterThan(0, $sample->testRequests->count());
+    }
+
+    public function test_rbac_matrix_enforcement_across_all_roles(): void
+    {
+        $analyst = User::where('email', 'sarah.j@bmi.co.id')->firstOrFail();
+        $supervisor = User::where('email', 'ahmad.h@bmi.co.id')->firstOrFail();
+        $manager = User::where('email', 'dewi.s@bmi.co.id')->firstOrFail();
+        $admin = User::where('email', 'budi.p@bmi.co.id')->firstOrFail();
+        $viewer = User::whereHas('role', fn ($q) => $q->where('name', 'viewer'))->first();
+
+        if (! $viewer) {
+            $viewerRole = \App\Models\Role::where('name', 'viewer')->firstOrFail();
+            $viewer = User::create([
+                'name' => 'Viewer User',
+                'email' => 'viewer@bmi.co.id',
+                'role_id' => $viewerRole->id,
+                'department' => 'QA',
+                'is_active' => true,
+                'password' => bcrypt('Password123!'),
+            ]);
+        }
+
+        $this->assertTrue($admin->hasPermission('users.manage'));
+        $this->assertTrue($admin->hasPermission('master_data.manage'));
+        $this->assertFalse($admin->hasPermission('samples.create'));
+        $this->assertFalse($admin->hasPermission('testing.view'));
+        $this->assertFalse($admin->hasPermission('approvals.view'));
+        $this->assertTrue($admin->hasPermission('equipment.delete'));
+        $this->assertFalse($admin->hasPermission('reports.create'));
+        $this->assertTrue($admin->hasPermission('audit.view'));
+
+        $this->assertFalse($analyst->hasPermission('users.view'));
+        $this->assertFalse($analyst->hasPermission('master_data.view'));
+        $this->assertTrue($analyst->hasPermission('samples.delete'));
+        $this->assertTrue($analyst->hasPermission('testing.create'));
+        $this->assertFalse($analyst->hasPermission('approvals.view'));
+        $this->assertTrue($analyst->hasPermission('equipment.view'));
+        $this->assertFalse($analyst->hasPermission('equipment.manage'));
+        $this->assertTrue($analyst->hasPermission('reports.view'));
+        $this->assertFalse($analyst->hasPermission('reports.create'));
+        $this->assertFalse($analyst->hasPermission('audit.view'));
+
+        $this->assertFalse($supervisor->hasPermission('users.view'));
+        $this->assertTrue($supervisor->hasPermission('master_data.view'));
+        $this->assertFalse($supervisor->hasPermission('master_data.manage'));
+        $this->assertTrue($supervisor->hasPermission('samples.view'));
+        $this->assertFalse($supervisor->hasPermission('samples.create'));
+        $this->assertTrue($supervisor->hasPermission('testing.view'));
+        $this->assertFalse($supervisor->hasPermission('testing.create'));
+        $this->assertTrue($supervisor->hasPermission('approvals.verify'));
+        $this->assertFalse($supervisor->hasPermission('approvals.approve'));
+        $this->assertTrue($supervisor->hasPermission('equipment.delete'));
+        $this->assertTrue($supervisor->hasPermission('reports.view'));
+        $this->assertFalse($supervisor->hasPermission('reports.create'));
+        $this->assertTrue($supervisor->hasPermission('audit.view'));
+
+        $this->assertFalse($manager->hasPermission('users.view'));
+        $this->assertTrue($manager->hasPermission('master_data.view'));
+        $this->assertFalse($manager->hasPermission('master_data.manage'));
+        $this->assertTrue($manager->hasPermission('samples.view'));
+        $this->assertFalse($manager->hasPermission('samples.create'));
+        $this->assertTrue($manager->hasPermission('testing.view'));
+        $this->assertFalse($manager->hasPermission('testing.create'));
+        $this->assertTrue($manager->hasPermission('approvals.approve'));
+        $this->assertTrue($manager->hasPermission('equipment.view'));
+        $this->assertFalse($manager->hasPermission('equipment.manage'));
+        $this->assertTrue($manager->hasPermission('reports.create'));
+        $this->assertTrue($manager->hasPermission('audit.view'));
+
+        $this->assertFalse($viewer->hasPermission('users.view'));
+        $this->assertFalse($viewer->hasPermission('master_data.view'));
+        $this->assertTrue($viewer->hasPermission('samples.view'));
+        $this->assertFalse($viewer->hasPermission('samples.create'));
+        $this->assertFalse($viewer->hasPermission('testing.view'));
+        $this->assertFalse($viewer->hasPermission('approvals.view'));
+        $this->assertTrue($viewer->hasPermission('equipment.view'));
+        $this->assertFalse($viewer->hasPermission('equipment.manage'));
+        $this->assertTrue($viewer->hasPermission('reports.view'));
+        $this->assertFalse($viewer->hasPermission('reports.create'));
+        $this->assertFalse($viewer->hasPermission('audit.view'));
+
+        $this->actingAs($analyst)->getJson('/api/master-data')->assertOk();
+        $this->actingAs($viewer)->getJson('/api/master-data')->assertForbidden();
+        $this->actingAs($admin)->getJson('/api/test-results')->assertForbidden();
+        $this->actingAs($viewer)->getJson('/api/test-results')->assertForbidden();
+        $this->actingAs($supervisor)->getJson('/api/audit-logs')->assertOk();
+        $this->actingAs($analyst)->getJson('/api/audit-logs')->assertForbidden();
+
+        $viewerRole = \App\Models\Role::where('name', 'viewer')->firstOrFail();
+        $this->actingAs($supervisor)
+            ->putJson("/api/roles/{$viewerRole->id}/permissions", [
+                'permissions' => ['samples.view'],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($admin)
+            ->putJson("/api/roles/{$viewerRole->id}/permissions", [
+                'permissions' => ['samples.view', 'equipment.view'],
+            ])
+            ->assertOk()
+            ->assertJsonCount(2, 'data.permissions');
+    }
+
+    public function test_admin_can_send_targeted_and_broadcast_notifications(): void
+    {
+        $admin = User::where('email', 'budi.p@bmi.co.id')->firstOrFail();
+        $analyst = User::where('email', 'sarah.j@bmi.co.id')->firstOrFail();
+        $supervisor = User::where('email', 'ahmad.h@bmi.co.id')->firstOrFail();
+
+        $this->actingAs($supervisor)
+            ->postJson('/api/notifications/send', [
+                'target_type' => 'all',
+                'title' => 'Blocked',
+                'message' => 'Should fail',
+                'type' => 'info',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($admin)
+            ->postJson('/api/notifications/send', [
+                'target_type' => 'users',
+                'user_ids' => [$analyst->id],
+                'title' => 'Direct Alert',
+                'message' => 'Please review sample #1',
+                'type' => 'warning',
+                'link' => '/samples',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.recipientCount', 1);
+
+        $this->assertEquals(1, $analyst->notifications()->count());
+        $this->assertEquals(0, $supervisor->notifications()->count());
+
+        $this->actingAs($admin)
+            ->postJson('/api/notifications/send', [
+                'target_type' => 'roles',
+                'roles' => ['analyst', 'supervisor'],
+                'title' => 'Role Alert',
+                'message' => 'Lab meeting at 14:00',
+                'type' => 'info',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.recipientCount', 2);
+
+        $this->assertEquals(2, $analyst->notifications()->count());
+        $this->assertEquals(1, $supervisor->notifications()->count());
+
+        $activeCount = User::where('is_active', true)->count();
+        $this->actingAs($admin)
+            ->postJson('/api/notifications/send', [
+                'target_type' => 'all',
+                'title' => 'System Broadcast',
+                'message' => 'Maintenance tonight',
+                'type' => 'error',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.recipientCount', $activeCount);
     }
 }
