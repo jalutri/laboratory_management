@@ -68,13 +68,20 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/equipment', [EquipmentController::class, 'store']);
     Route::get('/equipment/{equipment}', [EquipmentController::class, 'show']);
     Route::put('/equipment/{equipment}', [EquipmentController::class, 'update']);
+    Route::delete('/equipment/{equipment}', [EquipmentController::class, 'destroy']);
     Route::get('/equipment/{equipment}/usage', [EquipmentController::class, 'usageHistory']);
 
     Route::get('/calibrations', [CalibrationController::class, 'index']);
     Route::post('/calibrations', [CalibrationController::class, 'store']);
+    Route::put('/calibrations/{calibration}', [CalibrationController::class, 'update']);
+    Route::delete('/calibrations/{calibration}', [CalibrationController::class, 'destroy']);
+    Route::get('/calibrations/{calibration}/attachment', [CalibrationController::class, 'downloadAttachment']);
     Route::get('/calibration-schedules', [CalibrationController::class, 'schedules']);
     Route::get('/maintenance', [CalibrationController::class, 'maintenanceIndex']);
     Route::post('/maintenance', [CalibrationController::class, 'storeMaintenance']);
+    Route::put('/maintenance/{maintenance}', [CalibrationController::class, 'updateMaintenance']);
+    Route::delete('/maintenance/{maintenance}', [CalibrationController::class, 'destroyMaintenance']);
+    Route::get('/maintenance/{maintenance}/attachment', [CalibrationController::class, 'downloadMaintenanceAttachment']);
 
     // Reporting
     Route::get('/reports', [ReportController::class, 'index']);

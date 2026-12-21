@@ -7,6 +7,8 @@ import {
   Plus,
   Search,
   Eye,
+  Pencil,
+  Trash2,
   ChevronLeft,
   ChevronRight,
   Wrench,
@@ -17,8 +19,10 @@ import {
   Loader2,
   AlertCircle,
 } from 'lucide-react';
+import { isAxiosError } from 'axios';
 import PageHeader from '@/components/PageHeader';
 import StatusBadge from '@/components/StatusBadge';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -47,39 +51,35 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import * as mockApi from '@/services/mockApi';
+import equipmentService, {
+  type ApiEquipment,
+  type ApiEquipmentOperationalStatus,
+} from '@/services/equipmentService';
+import masterDataService, { type ApiEquipmentCategory } from '@/services/masterDataService';
+import { useRole } from '@/contexts/RoleContext';
 import { formatDate } from '@/utils/helpers';
-import type { Equipment, EquipmentStatus } from '@/types';
 
-const EQUIPMENT_CATEGORIES = [
-  'Analytical',
-  'Measurement',
-  'Microbiological',
-  'Storage',
-  'General',
-] as const;
-
-const EQUIPMENT_STATUS_OPTIONS: Array<{ value: EquipmentStatus | 'all'; label: string }> = [
+const EQUIPMENT_STATUS_OPTIONS: Array<{
+  value: ApiEquipmentOperationalStatus | 'all';
+  label: string;
+}> = [
   { value: 'all', label: 'All Statuses' },
-  { value: 'operational', label: 'Operational' },
-  { value: 'calibration_due', label: 'Needs Calibration' },
-  { value: 'maintenance', label: 'Under Maintenance' },
+  { value: 'available', label: 'Available' },
+  { value: 'in_use', label: 'In Use' },
+  { value: 'under_maintenance', label: 'Under Maintenance' },
   { value: 'out_of_service', label: 'Out of Service' },
-  { value: 'retired', label: 'Retired' },
 ];
 
 const PER_PAGE = 10;
 
 const registerEquipmentSchema = z.object({
   name: z.string().trim().min(1, 'Equipment name is required'),
-  category: z.enum(EQUIPMENT_CATEGORIES, {
-    required_error: 'Category is required',
-  }),
-  manufacturer: z.string().optional(),
-  model: z.string().optional(),
-  serialNumber: z.string().optional(),
-  location: z.string().optional(),
-  purchaseDate: z.string().optional(),
+  categoryId: z.string().min(1, 'Category is required'),
+  manufacturer: z.string().trim().min(1, 'Manufacturer is required'),
+  model: z.string().trim().min(1, 'Model is required'),
+  serialNumber: z.string().trim().min(1, 'Serial number is required'),
+  location: z.string().trim().min(1, 'Location is required'),
+  purchaseDate: z.string().min(1, 'Purchase date is required'),
   warrantyExpiry: z.string().optional(),
   notes: z.string().optional(),
 });
@@ -95,13 +95,15 @@ interface EquipmentSummaryCounts {
 }
 
 export default function EquipmentList() {
+  const { hasPermission } = useRole();
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [categories, setCategories] = useState<ApiEquipmentCategory[]>([]);
   const [page, setPage] = useState(1);
 
-  const [equipmentList, setEquipmentList] = useState<Equipment[]>([]);
+  const [equipmentList, setEquipmentList] = useState<ApiEquipment[]>([]);
   const [summaryCounts, setSummaryCounts] = useState<EquipmentSummaryCounts>({
     total: 0,
     operational: 0,
@@ -113,9 +115,13 @@ export default function EquipmentList() {
   const [totalRecords, setTotalRecords] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [editingEquipment, setEditingEquipment] = useState<ApiEquipment | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ApiEquipment | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const {
     register,
@@ -127,7 +133,7 @@ export default function EquipmentList() {
     resolver: zodResolver(registerEquipmentSchema),
     defaultValues: {
       name: '',
-      category: 'Analytical',
+      categoryId: '',
       manufacturer: '',
       model: '',
       serialNumber: '',
@@ -139,6 +145,15 @@ export default function EquipmentList() {
   });
 
   useEffect(() => {
+    masterDataService
+      .getBundle()
+      .then((res) => {
+        setCategories(res.data.data.equipmentCategories ?? []);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(searchQuery.trim());
       setPage(1);
@@ -148,14 +163,16 @@ export default function EquipmentList() {
 
   const fetchSummaryCounts = useCallback(async () => {
     try {
-      const allRes = await mockApi.getEquipment({ page: 1, perPage: 1000 });
-      const items = allRes.data;
+      const allRes = await equipmentService.getAll({ page: 1, per_page: 200 });
+      const items = allRes.data.data;
       setSummaryCounts({
-        total: items.length,
-        operational: items.filter((e) => e.status === 'operational').length,
-        needsCalibration: items.filter((e) => e.status === 'calibration_due').length,
-        underMaintenance: items.filter((e) => e.status === 'maintenance').length,
-        outOfService: items.filter((e) => e.status === 'out_of_service').length,
+        total: allRes.data.meta.total,
+        operational: items.filter((e) => ['available', 'in_use'].includes(e.operationalStatus)).length,
+        needsCalibration: items.filter((e) =>
+          ['due_soon', 'overdue', 'out_of_tolerance'].includes(e.calibrationStatus)
+        ).length,
+        underMaintenance: items.filter((e) => e.operationalStatus === 'under_maintenance').length,
+        outOfService: items.filter((e) => e.operationalStatus === 'out_of_service').length,
       });
     } catch {
       // Summary count errors are surfaced by the main table fetch if API fails
@@ -166,21 +183,30 @@ export default function EquipmentList() {
     setIsLoading(true);
     setError(null);
     try {
-      const response = await mockApi.getEquipment({
+      const response = await equipmentService.getAll({
         search: debouncedSearch || undefined,
-        status: statusFilter !== 'all' ? statusFilter : undefined,
-        category: categoryFilter !== 'all' ? categoryFilter : undefined,
+        status:
+          statusFilter !== 'all'
+            ? (statusFilter as ApiEquipmentOperationalStatus)
+            : undefined,
+        equipment_category_id:
+          categoryFilter !== 'all' ? Number(categoryFilter) : undefined,
         page,
-        perPage: PER_PAGE,
+        per_page: PER_PAGE,
       });
 
-      setEquipmentList(response.data);
-      setTotalPages(Math.max(1, response.meta.lastPage));
-      setTotalRecords(response.meta.total);
+      setEquipmentList(response.data.data);
+      setTotalPages(Math.max(1, response.data.meta.lastPage));
+      setTotalRecords(response.data.meta.total);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to load equipment inventory.'
-      );
+      if (isAxiosError(err)) {
+        const msg = (err.response?.data as { message?: string } | undefined)?.message;
+        setError(msg || 'Failed to load equipment inventory.');
+      } else {
+        setError(
+          err instanceof Error ? err.message : 'Failed to load equipment inventory.'
+        );
+      }
     } finally {
       setIsLoading(false);
     }
@@ -195,9 +221,11 @@ export default function EquipmentList() {
   }, [fetchEquipment]);
 
   const handleOpenDialog = () => {
+    setEditingEquipment(null);
+    setSubmitError(null);
     reset({
       name: '',
-      category: 'Analytical',
+      categoryId: categories[0] ? String(categories[0].id) : '',
       manufacturer: '',
       model: '',
       serialNumber: '',
@@ -209,31 +237,92 @@ export default function EquipmentList() {
     setIsDialogOpen(true);
   };
 
+  const handleOpenEdit = (item: ApiEquipment) => {
+    setEditingEquipment(item);
+    setSubmitError(null);
+    const matchedCat = categories.find((c) => c.name === item.category);
+    reset({
+      name: item.name,
+      categoryId: matchedCat ? String(matchedCat.id) : (categories[0] ? String(categories[0].id) : ''),
+      manufacturer: item.brand || '',
+      model: item.model || '',
+      serialNumber: item.serialNumber || '',
+      location: item.location || '',
+      purchaseDate: item.purchaseDate || new Date().toISOString().slice(0, 10),
+      warrantyExpiry: item.warrantyExpiry || '',
+      notes: item.notes || '',
+    });
+    setIsDialogOpen(true);
+  };
+
   const onSubmit = async (values: RegisterEquipmentFormValues) => {
     setIsSubmitting(true);
+    setSubmitError(null);
     try {
-      await mockApi.createEquipment({
-        name: values.name.trim(),
-        category: values.category,
-        manufacturer: values.manufacturer?.trim() || '',
-        model: values.model?.trim() || '',
-        serialNumber: values.serialNumber?.trim() || '',
-        location: values.location?.trim() || '',
-        status: 'operational',
-        calibrationStatus: 'valid',
-        purchaseDate: values.purchaseDate || new Date().toISOString().slice(0, 10),
-        warrantyExpiry: values.warrantyExpiry || undefined,
-        notes: values.notes?.trim() || undefined,
-      });
+      if (editingEquipment) {
+        await equipmentService.update(editingEquipment.id, {
+          name: values.name.trim(),
+          equipment_category_id: Number(values.categoryId),
+          manufacturer: values.manufacturer.trim(),
+          model: values.model.trim(),
+          serial_number: values.serialNumber.trim(),
+          location: values.location.trim(),
+          purchase_date: values.purchaseDate,
+          warranty_expiry: values.warrantyExpiry || null,
+          notes: values.notes?.trim() || null,
+        });
+      } else {
+        await equipmentService.create({
+          name: values.name.trim(),
+          equipment_category_id: Number(values.categoryId),
+          manufacturer: values.manufacturer.trim(),
+          model: values.model.trim(),
+          serial_number: values.serialNumber.trim(),
+          location: values.location.trim(),
+          status: 'available',
+          calibration_status: 'valid',
+          purchase_date: values.purchaseDate,
+          warranty_expiry: values.warrantyExpiry || undefined,
+          notes: values.notes?.trim() || undefined,
+        });
+      }
       setIsDialogOpen(false);
+      setEditingEquipment(null);
       reset();
       await Promise.all([fetchSummaryCounts(), fetchEquipment()]);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to register equipment.'
-      );
+      if (isAxiosError(err)) {
+        const resp = err.response?.data as
+          | { message?: string; errors?: Record<string, string[]> }
+          | undefined;
+        const firstErr = resp?.errors ? Object.values(resp.errors).flat()[0] : undefined;
+        setSubmitError(firstErr || resp?.message || 'Failed to save equipment.');
+      } else {
+        setSubmitError('Failed to save equipment.');
+      }
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    setError(null);
+    try {
+      await equipmentService.delete(deleteTarget.id);
+      setDeleteTarget(null);
+      await Promise.all([fetchSummaryCounts(), fetchEquipment()]);
+    } catch (err) {
+      if (isAxiosError(err)) {
+        const msg = (err.response?.data as { message?: string } | undefined)?.message;
+        setError(msg || 'Failed to delete equipment.');
+      } else {
+        setError('Failed to delete equipment.');
+      }
+      setDeleteTarget(null);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -286,10 +375,12 @@ export default function EquipmentList() {
         title="Equipment Inventory"
         description="Manage laboratory instruments, calibration readiness, and operational availability."
         actions={
-          <Button onClick={handleOpenDialog}>
-            <Plus className="mr-2 h-4 w-4" />
-            Register Equipment
-          </Button>
+          hasPermission('equipment.manage') ? (
+            <Button onClick={handleOpenDialog}>
+              <Plus className="mr-2 h-4 w-4" />
+              Register Equipment
+            </Button>
+          ) : undefined
         }
       />
 
@@ -364,9 +455,9 @@ export default function EquipmentList() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Categories</SelectItem>
-                  {EQUIPMENT_CATEGORIES.map((category) => (
-                    <SelectItem key={category} value={category}>
-                      {category}
+                  {categories.map((category) => (
+                    <SelectItem key={category.id} value={String(category.id)}>
+                      {category.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -420,7 +511,7 @@ export default function EquipmentList() {
                   </TableRow>
                 ) : (
                   equipmentList.map((item) => {
-                    const manufacturerModel = [item.manufacturer, item.model]
+                    const manufacturerModel = [item.brand, item.model]
                       .filter(Boolean)
                       .join(' / ');
 
@@ -435,29 +526,51 @@ export default function EquipmentList() {
                           </Link>
                         </TableCell>
                         <TableCell className="font-medium">{item.name}</TableCell>
-                        <TableCell>{item.category}</TableCell>
+                        <TableCell>{item.category || '—'}</TableCell>
                         <TableCell className="text-muted-foreground">
                           {manufacturerModel || '—'}
                         </TableCell>
                         <TableCell>{item.location || '—'}</TableCell>
                         <TableCell>
-                          <StatusBadge status={item.status} />
+                          <StatusBadge status={item.operationalStatus} />
                         </TableCell>
                         <TableCell>
                           <StatusBadge status={item.calibrationStatus} />
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-muted-foreground">
-                          {item.nextCalibrationDate
-                            ? formatDate(item.nextCalibrationDate)
+                          {item.nextCalibrationDueDate
+                            ? formatDate(item.nextCalibrationDueDate)
                             : '—'}
                         </TableCell>
                         <TableCell className="text-right">
-                          <Button variant="outline" size="sm" asChild>
-                            <Link to={`/equipment/${item.id}`}>
-                              <Eye className="mr-1.5 h-3.5 w-3.5" />
-                              View
-                            </Link>
-                          </Button>
+                          <div className="flex items-center justify-end gap-1">
+                            <Button variant="ghost" size="icon" asChild title="View Details">
+                              <Link to={`/equipment/${item.id}`}>
+                                <Eye className="h-4 w-4" />
+                              </Link>
+                            </Button>
+                            {hasPermission('equipment.manage') && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                title="Edit Equipment"
+                                onClick={() => handleOpenEdit(item)}
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                            )}
+                            {hasPermission('equipment.delete') && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                title="Delete Equipment"
+                                className="text-destructive hover:text-destructive"
+                                onClick={() => setDeleteTarget(item)}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            )}
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -513,13 +626,24 @@ export default function EquipmentList() {
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Register New Equipment</DialogTitle>
+            <DialogTitle>
+              {editingEquipment
+                ? `Edit Equipment (${editingEquipment.equipmentCode})`
+                : 'Register New Equipment'}
+            </DialogTitle>
             <DialogDescription>
-              Add a new laboratory instrument or device to the equipment inventory.
+              {editingEquipment
+                ? 'Update laboratory instrument details and specifications.'
+                : 'Add a new laboratory instrument or device to the equipment inventory.'}
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+            {submitError && (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {submitError}
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="name">
@@ -536,64 +660,86 @@ export default function EquipmentList() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="category">Category</Label>
+                <Label htmlFor="categoryId">
+                  Category <span className="text-destructive">*</span>
+                </Label>
                 <Controller
-                  name="category"
+                  name="categoryId"
                   control={control}
                   render={({ field }) => (
                     <Select value={field.value} onValueChange={field.onChange}>
-                      <SelectTrigger id="category">
+                      <SelectTrigger id="categoryId">
                         <SelectValue placeholder="Select category" />
                       </SelectTrigger>
                       <SelectContent>
-                        {EQUIPMENT_CATEGORIES.map((category) => (
-                          <SelectItem key={category} value={category}>
-                            {category}
+                        {categories.map((category) => (
+                          <SelectItem key={category.id} value={String(category.id)}>
+                            {category.name}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   )}
                 />
-                {errors.category && (
-                  <p className="text-xs text-destructive">{errors.category.message}</p>
+                {errors.categoryId && (
+                  <p className="text-xs text-destructive">{errors.categoryId.message}</p>
                 )}
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="location">Location</Label>
+                <Label htmlFor="location">
+                  Location <span className="text-destructive">*</span>
+                </Label>
                 <Input
                   id="location"
                   placeholder="e.g., Chemistry Lab A"
                   {...register('location')}
                 />
+                {errors.location && (
+                  <p className="text-xs text-destructive">{errors.location.message}</p>
+                )}
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="manufacturer">Manufacturer</Label>
+                <Label htmlFor="manufacturer">
+                  Manufacturer <span className="text-destructive">*</span>
+                </Label>
                 <Input
                   id="manufacturer"
                   placeholder="e.g., Agilent Technologies"
                   {...register('manufacturer')}
                 />
+                {errors.manufacturer && (
+                  <p className="text-xs text-destructive">{errors.manufacturer.message}</p>
+                )}
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="model">Model</Label>
+                <Label htmlFor="model">
+                  Model <span className="text-destructive">*</span>
+                </Label>
                 <Input
                   id="model"
                   placeholder="e.g., 1260 Infinity II"
                   {...register('model')}
                 />
+                {errors.model && (
+                  <p className="text-xs text-destructive">{errors.model.message}</p>
+                )}
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="serialNumber">Serial Number</Label>
+                <Label htmlFor="serialNumber">
+                  Serial Number <span className="text-destructive">*</span>
+                </Label>
                 <Input
                   id="serialNumber"
                   placeholder="e.g., SN-AG-2024001"
                   {...register('serialNumber')}
                 />
+                {errors.serialNumber && (
+                  <p className="text-xs text-destructive">{errors.serialNumber.message}</p>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -632,12 +778,22 @@ export default function EquipmentList() {
               </Button>
               <Button type="submit" disabled={isSubmitting}>
                 {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Register Equipment
+                {editingEquipment ? 'Save Changes' : 'Register Equipment'}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        title="Delete Equipment"
+        description={`Are you sure you want to delete ${deleteTarget?.name} (${deleteTarget?.equipmentCode})?`}
+        variant="destructive"
+        onConfirm={handleConfirmDelete}
+        loading={isDeleting}
+      />
     </div>
   );
 }

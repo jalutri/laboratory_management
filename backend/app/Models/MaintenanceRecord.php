@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 
 class MaintenanceRecord extends Model
 {
@@ -36,5 +37,10 @@ class MaintenanceRecord extends Model
     public function recorder(): BelongsTo
     {
         return $this->belongsTo(User::class, 'recorded_by');
+    }
+
+    public function attachments(): MorphMany
+    {
+        return $this->morphMany(DocumentAttachment::class, 'attachable');
     }
 }

@@ -6,9 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Equipment\StoreEquipmentRequest;
 use App\Http\Resources\EquipmentResource;
 use App\Models\Equipment;
+use App\Models\TestResult;
 use App\Services\EquipmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class EquipmentController extends Controller
 {
@@ -23,9 +25,13 @@ class EquipmentController extends Controller
         $query = Equipment::with(['category', 'responsiblePerson'])
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
             ->when($request->filled('calibration_status'), fn ($q) => $q->where('calibration_status', $request->string('calibration_status')))
+            ->when($request->filled('equipment_category_id'), fn ($q) => $q->where('equipment_category_id', $request->integer('equipment_category_id')))
             ->when($request->filled('search'), function ($q) use ($request) {
                 $s = $request->string('search');
-                $q->where(fn ($sub) => $sub->where('equipment_code', 'like', "%{$s}%")->orWhere('name', 'like', "%{$s}%"));
+                $q->where(fn ($sub) => $sub->where('equipment_code', 'like', "%{$s}%")
+                    ->orWhere('name', 'like', "%{$s}%")
+                    ->orWhere('manufacturer', 'like', "%{$s}%")
+                    ->orWhere('location', 'like', "%{$s}%"));
             })
             ->latest('id');
 
@@ -75,8 +81,14 @@ class EquipmentController extends Controller
         $this->authorize('update', $equipment);
 
         $validated = $request->validate([
+            'equipment_category_id' => ['sometimes', 'integer', 'exists:equipment_categories,id'],
             'name' => ['sometimes', 'string', 'max:150'],
+            'manufacturer' => ['sometimes', 'string', 'max:100'],
+            'model' => ['sometimes', 'string', 'max:100'],
+            'serial_number' => ['sometimes', 'string', 'max:100', Rule::unique('equipment', 'serial_number')->ignore($equipment->id)],
             'location' => ['sometimes', 'string', 'max:120'],
+            'purchase_date' => ['sometimes', 'date'],
+            'warranty_expiry' => ['nullable', 'date'],
             'status' => ['sometimes', 'in:available,in_use,under_maintenance,out_of_service'],
             'calibration_status' => ['sometimes', 'in:valid,due_soon,overdue,under_calibration,out_of_tolerance'],
             'responsible_person_id' => ['nullable', 'integer', 'exists:users,id'],
@@ -92,16 +104,45 @@ class EquipmentController extends Controller
         ]);
     }
 
+    public function destroy(Equipment $equipment): JsonResponse
+    {
+        $this->authorize('delete', $equipment);
+
+        if (TestResult::where('equipment_id', $equipment->id)->exists()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cannot delete equipment that is referenced by existing test results.',
+            ], 422);
+        }
+
+        $equipment->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Equipment deleted successfully.',
+            'data' => null,
+        ]);
+    }
+
     public function usageHistory(Equipment $equipment): JsonResponse
     {
         $this->authorize('view', $equipment);
 
         $records = $equipment->usageRecords()->with(['user', 'sample'])->latest('used_at')->paginate(20);
 
+        $items = collect($records->items())->map(fn ($u) => [
+            'id' => (string) $u->id,
+            'usedAt' => $u->used_at?->toIso8601String(),
+            'analyst' => $u->user?->name ?? '—',
+            'sampleId' => $u->sample_id ? (string) $u->sample_id : null,
+            'sampleCode' => $u->sample?->sample_code ?? '—',
+            'purpose' => $u->purpose,
+        ])->values();
+
         return response()->json([
             'success' => true,
             'message' => 'Equipment usage history retrieved.',
-            'data' => $records->items(),
+            'data' => $items,
             'meta' => [
                 'currentPage' => $records->currentPage(),
                 'lastPage' => $records->lastPage(),

@@ -8,7 +8,10 @@ use App\Models\Equipment;
 use App\Models\MaintenanceRecord;
 use App\Models\Role;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class EquipmentService
 {
@@ -48,12 +51,13 @@ class EquipmentService
         });
     }
 
-    public function recordCalibration(array $data, User $actor): CalibrationRecord
+    public function recordCalibration(array $data, User $actor, ?UploadedFile $attachment = null): CalibrationRecord
     {
-        return DB::transaction(function () use ($data, $actor) {
+        return DB::transaction(function () use ($data, $actor, $attachment) {
             $equipment = Equipment::findOrFail($data['equipment_id']);
 
-            $calStatus = $data['result'] === 'fail' ? 'out_of_tolerance' : 'valid';
+            $recordStatus = $data['result'] === 'fail' ? 'expired' : 'valid';
+            $eqCalStatus = $data['result'] === 'fail' ? 'out_of_tolerance' : 'valid';
 
             $record = CalibrationRecord::create([
                 'equipment_id' => $equipment->id,
@@ -63,15 +67,19 @@ class EquipmentService
                 'performed_by' => $data['performed_by'],
                 'certificate_number' => $data['certificate_number'] ?? null,
                 'result' => $data['result'],
-                'status' => $calStatus,
+                'status' => $recordStatus,
                 'notes' => $data['notes'] ?? null,
                 'recorded_by' => $actor->id,
             ]);
 
+            if ($attachment) {
+                $this->storeAttachment($record, $attachment, $actor, "calibrations/{$record->id}");
+            }
+
             $equipment->update([
                 'last_calibration_date' => $data['calibration_date'],
                 'next_calibration_date' => $data['next_due_date'],
-                'calibration_status' => $calStatus,
+                'calibration_status' => $eqCalStatus,
             ]);
 
             if (! empty($data['calibration_schedule_id'])) {
@@ -89,18 +97,91 @@ class EquipmentService
                 $record->toArray()
             );
 
-            return $record->load(['equipment', 'recorder']);
+            return $record->load(['equipment', 'recorder', 'attachments']);
         });
     }
 
-    public function recordMaintenance(array $data, User $actor): MaintenanceRecord
+    public function updateCalibration(CalibrationRecord $record, array $data, User $actor, ?UploadedFile $attachment = null): CalibrationRecord
     {
-        return DB::transaction(function () use ($data, $actor) {
+        return DB::transaction(function () use ($record, $data, $actor, $attachment) {
+            unset($data['attachment']);
+            $previous = $record->toArray();
+
+            if (isset($data['result'])) {
+                $data['status'] = $data['result'] === 'fail' ? 'expired' : 'valid';
+            }
+
+            $record->update($data);
+
+            if ($attachment) {
+                $this->storeAttachment($record, $attachment, $actor, "calibrations/{$record->id}");
+            }
+
+            $equipment = $record->equipment;
+            if ($equipment) {
+                $eqUpdates = [];
+                if (isset($data['calibration_date'])) {
+                    $eqUpdates['last_calibration_date'] = $data['calibration_date'];
+                }
+                if (isset($data['next_due_date'])) {
+                    $eqUpdates['next_calibration_date'] = $data['next_due_date'];
+                }
+                if (isset($data['result'])) {
+                    $eqUpdates['calibration_status'] = $data['result'] === 'fail' ? 'out_of_tolerance' : 'valid';
+                }
+                if (! empty($eqUpdates)) {
+                    $equipment->update($eqUpdates);
+                }
+            }
+
+            $this->auditLogService->record(
+                $actor,
+                'Equipment',
+                'update_calibration',
+                "Updated calibration record #{$record->id}.",
+                $record,
+                $previous,
+                $record->fresh()->toArray()
+            );
+
+            return $record->fresh(['equipment', 'recorder', 'attachments']);
+        });
+    }
+
+    public function deleteCalibration(CalibrationRecord $record, User $actor): void
+    {
+        DB::transaction(function () use ($record, $actor) {
+            $previous = $record->toArray();
+            foreach ($record->attachments as $att) {
+                Storage::disk('local')->delete($att->file_path);
+                $att->delete();
+            }
+            $record->delete();
+
+            $this->auditLogService->record(
+                $actor,
+                'Equipment',
+                'delete_calibration',
+                "Deleted calibration record #{$previous['id']}.",
+                null,
+                $previous
+            );
+        });
+    }
+
+    public function recordMaintenance(array $data, User $actor, ?UploadedFile $attachment = null): MaintenanceRecord
+    {
+        return DB::transaction(function () use ($data, $actor, $attachment) {
+            unset($data['attachment']);
             $equipment = Equipment::findOrFail($data['equipment_id']);
 
             $record = MaintenanceRecord::create(array_merge($data, [
                 'recorded_by' => $actor->id,
             ]));
+
+            if ($attachment) {
+                $this->storeAttachment($record, $attachment, $actor, "maintenance/{$record->id}");
+            }
 
             if ($record->status === 'in_progress') {
                 $equipment->update(['status' => 'under_maintenance']);
@@ -116,8 +197,80 @@ class EquipmentService
                 $record
             );
 
-            return $record->load(['equipment', 'recorder']);
+            return $record->load(['equipment', 'recorder', 'attachments']);
         });
+    }
+
+    public function updateMaintenance(MaintenanceRecord $record, array $data, User $actor, ?UploadedFile $attachment = null): MaintenanceRecord
+    {
+        return DB::transaction(function () use ($record, $data, $actor, $attachment) {
+            unset($data['attachment']);
+            $previous = $record->toArray();
+            $record->update($data);
+
+            if ($attachment) {
+                $this->storeAttachment($record, $attachment, $actor, "maintenance/{$record->id}");
+            }
+
+            $equipment = $record->equipment;
+            if ($equipment) {
+                if ($record->status === 'in_progress') {
+                    $equipment->update(['status' => 'under_maintenance']);
+                } elseif ($record->status === 'completed' && $equipment->status === 'under_maintenance') {
+                    $equipment->update(['status' => 'available']);
+                }
+            }
+
+            $this->auditLogService->record(
+                $actor,
+                'Equipment',
+                'update_maintenance',
+                "Updated maintenance record #{$record->id}.",
+                $record,
+                $previous,
+                $record->fresh()->toArray()
+            );
+
+            return $record->fresh(['equipment', 'recorder', 'attachments']);
+        });
+    }
+
+    public function deleteMaintenance(MaintenanceRecord $record, User $actor): void
+    {
+        DB::transaction(function () use ($record, $actor) {
+            $previous = $record->toArray();
+            foreach ($record->attachments as $att) {
+                Storage::disk('local')->delete($att->file_path);
+                $att->delete();
+            }
+            $record->delete();
+
+            $this->auditLogService->record(
+                $actor,
+                'Equipment',
+                'delete_maintenance',
+                "Deleted maintenance record #{$previous['id']}.",
+                null,
+                $previous
+            );
+        });
+    }
+
+    private function storeAttachment(Model $record, UploadedFile $file, User $actor, string $directory): void
+    {
+        foreach ($record->attachments as $old) {
+            Storage::disk('local')->delete($old->file_path);
+            $old->delete();
+        }
+
+        $path = $file->store($directory, 'local');
+        $record->attachments()->create([
+            'file_name' => $file->getClientOriginalName(),
+            'file_path' => $path,
+            'mime_type' => $file->getClientMimeType(),
+            'file_size' => $file->getSize(),
+            'uploaded_by' => $actor->id,
+        ]);
     }
 
     public function dispatchCalibrationReminders(): int

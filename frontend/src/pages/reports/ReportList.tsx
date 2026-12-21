@@ -1,14 +1,15 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import {
   FileText,
-  Info,
   Plus,
   Search,
   Eye,
   ChevronLeft,
   ChevronRight,
   Loader2,
+  Download,
 } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import StatusBadge from '@/components/StatusBadge';
@@ -42,10 +43,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import * as mockApi from '@/services/mockApi';
+import reportService, { type ApiLabReport } from '@/services/reportService';
+import testingService, { type ApiTestResult } from '@/services/testingService';
 import { useRole } from '@/contexts/RoleContext';
-import { formatDate, formatStatus, generateId } from '@/utils/helpers';
-import type { LabReport, ReportStatus, Sample } from '@/types';
+import { formatDate } from '@/utils/helpers';
+import type { ReportStatus } from '@/types';
 
 const STATUS_TABS: Array<{ value: string; label: string }> = [
   { value: 'all', label: 'All' },
@@ -59,10 +61,10 @@ const STATUS_TABS: Array<{ value: string; label: string }> = [
 const PER_PAGE = 8;
 
 export function ReportList() {
-  const { currentUser } = useRole();
-  const [reports, setReports] = useState<LabReport[]>([]);
-  const [createdReports, setCreatedReports] = useState<LabReport[]>([]);
+  const { hasPermission } = useRole();
+  const [reports, setReports] = useState<ApiLabReport[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -71,8 +73,8 @@ export function ReportList() {
 
   // Generate Report Dialog state
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [samples, setSamples] = useState<Sample[]>([]);
-  const [samplesLoading, setSamplesLoading] = useState(false);
+  const [approvedResults, setApprovedResults] = useState<ApiTestResult[]>([]);
+  const [resultsLoading, setResultsLoading] = useState(false);
   const [selectedSampleId, setSelectedSampleId] = useState('');
   const [reportTitle, setReportTitle] = useState('');
   const [reportNotes, setReportNotes] = useState('');
@@ -81,95 +83,83 @@ export function ReportList() {
 
   const loadReports = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const response = await mockApi.getLabReports({
-        search: search || undefined,
+      const response = await reportService.getAll({
+        search: search.trim() || undefined,
         status: activeTab === 'all' ? undefined : (activeTab as ReportStatus),
         page,
-        perPage: PER_PAGE,
+        per_page: PER_PAGE,
       });
 
-      const matchingLocal = createdReports.filter((report) => {
-        if (activeTab !== 'all' && report.status !== activeTab) return false;
-        if (!search.trim()) return true;
-        const q = search.trim().toLowerCase();
-        return [
-          report.reportCode,
-          report.title,
-          report.sampleCode,
-          report.productName,
-          report.createdBy,
-        ].some((field) => field.toLowerCase().includes(q));
-      });
-
-      if (page === 1 && matchingLocal.length > 0) {
-        setReports([...matchingLocal, ...response.data].slice(0, PER_PAGE));
-        setTotalItems(response.meta.total + matchingLocal.length);
-        setTotalPages(
-          Math.max(1, Math.ceil((response.meta.total + matchingLocal.length) / PER_PAGE))
-        );
+      setReports(response.data.data);
+      setTotalPages(Math.max(1, response.data.meta.lastPage));
+      setTotalItems(response.data.meta.total);
+    } catch (err) {
+      if (isAxiosError(err)) {
+        const msg = (err.response?.data as { message?: string } | undefined)?.message;
+        setError(msg || 'Failed to load laboratory reports.');
       } else {
-        setReports(response.data);
-        setTotalItems(response.meta.total + matchingLocal.length);
-        setTotalPages(response.meta.lastPage);
+        setError('Failed to load laboratory reports.');
       }
-    } catch (error) {
-      console.error('Failed to load laboratory reports:', error);
       setReports([]);
     } finally {
       setLoading(false);
     }
-  }, [activeTab, search, page, createdReports]);
+  }, [activeTab, page, search]);
 
   useEffect(() => {
     loadReports();
   }, [loadReports]);
 
-  const loadSamplesForDialog = async () => {
-    setSamplesLoading(true);
-    try {
-      const response = await mockApi.getSamples({ perPage: 100 });
-      setSamples(response.data);
-    } catch (error) {
-      console.error('Failed to load samples:', error);
-    } finally {
-      setSamplesLoading(false);
-    }
-  };
-
-  const handleOpenDialog = () => {
+  const openGenerateDialog = async () => {
+    setDialogOpen(true);
     setFormError('');
     setSelectedSampleId('');
     setReportTitle('');
     setReportNotes('');
-    setDialogOpen(true);
-    if (samples.length === 0) {
-      loadSamplesForDialog();
+    setResultsLoading(true);
+    try {
+      const res = await testingService.getAll({ status: 'approved', per_page: 100 });
+      setApprovedResults(res.data.data);
+    } catch {
+      setApprovedResults([]);
+      setFormError('Failed to load approved test results.');
+    } finally {
+      setResultsLoading(false);
     }
   };
 
-  const handleTabChange = (value: string) => {
-    setActiveTab(value);
-    setPage(1);
-  };
+  // Group approved results by sample
+  const approvedSampleGroups = Array.from(
+    approvedResults.reduce((map, tr) => {
+      if (!map.has(tr.sampleId)) {
+        map.set(tr.sampleId, {
+          sampleId: tr.sampleId,
+          sampleCode: tr.sampleCode || `Sample #${tr.sampleId}`,
+          productName: tr.productName || 'Unknown Product',
+          results: [] as ApiTestResult[],
+        });
+      }
+      map.get(tr.sampleId)!.results.push(tr);
+      return map;
+    }, new Map<string, { sampleId: string; sampleCode: string; productName: string; results: ApiTestResult[] }>())
+  ).map(([, v]) => v);
 
-  const handleSearchChange = (value: string) => {
-    setSearch(value);
-    setPage(1);
-  };
-
-  const handleSampleChange = (sampleId: string) => {
+  const handleSampleSelect = (sampleId: string) => {
     setSelectedSampleId(sampleId);
-    const sample = samples.find((s) => s.id === sampleId);
-    if (sample && !reportTitle.trim()) {
-      setReportTitle(`Laboratory Analysis Report - ${sample.productName}`);
+    const group = approvedSampleGroups.find((g) => g.sampleId === sampleId);
+    if (group && !reportTitle.trim()) {
+      setReportTitle(`Certificate of Analysis — ${group.productName} (${group.sampleCode})`);
     }
   };
 
-  const handleGenerateReport = async (e: React.FormEvent) => {
+  const handleGenerateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedSampleId) {
-      setFormError('Please select a sample.');
+    setFormError('');
+    const group = approvedSampleGroups.find((g) => g.sampleId === selectedSampleId);
+    if (!group || group.results.length === 0) {
+      setFormError('Please select a sample with approved test results.');
       return;
     }
     if (!reportTitle.trim()) {
@@ -177,44 +167,26 @@ export function ReportList() {
       return;
     }
 
-    const sample = samples.find((s) => s.id === selectedSampleId);
-    if (!sample) {
-      setFormError('Selected sample could not be found.');
-      return;
-    }
-
     setSubmitting(true);
-    setFormError('');
     try {
-      const testRes = await mockApi.getTestResults({
-        sampleId: sample.id,
-        perPage: 50,
-      });
-
-      const year = new Date().getFullYear();
-      const seq = String(totalItems + createdReports.length + 1).padStart(4, '0');
-
-      const newReport: LabReport = {
-        id: generateId(),
-        reportCode: `RPT-${year}-${seq}`,
+      await reportService.generate({
         title: reportTitle.trim(),
-        sampleId: sample.id,
-        sampleCode: sample.sampleCode,
-        productName: sample.productName,
-        materialType: sample.materialType,
-        testResults: testRes.data,
-        status: 'draft',
-        createdBy: currentUser.name,
-        createdAt: new Date().toISOString(),
+        test_result_ids: group.results.map((r) => Number(r.id)),
         notes: reportNotes.trim() || undefined,
-      };
-
-      setCreatedReports((prev) => [newReport, ...prev]);
+      });
       setDialogOpen(false);
       setPage(1);
-    } catch (error) {
-      console.error('Failed to generate report:', error);
-      setFormError('Failed to generate report. Please try again.');
+      await loadReports();
+    } catch (err) {
+      if (isAxiosError(err)) {
+        const resp = err.response?.data as
+          | { message?: string; errors?: Record<string, string[]> }
+          | undefined;
+        const firstErr = resp?.errors ? Object.values(resp.errors).flat()[0] : undefined;
+        setFormError(firstErr || resp?.message || 'Failed to generate report.');
+      } else {
+        setFormError('Failed to generate report.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -224,25 +196,28 @@ export function ReportList() {
     <div className="space-y-6">
       <PageHeader
         title="Laboratory Reports"
-        description="Generate, review, and manage Certificates of Analysis and laboratory test reports."
+        description="Manage Certificates of Analysis (CoA), quality summaries, and approved laboratory reports"
         actions={
-          <Button onClick={handleOpenDialog}>
-            <Plus className="h-4 w-4 mr-2" />
-            Generate Report
-          </Button>
+          hasPermission('reports.create') ? (
+            <Button onClick={openGenerateDialog}>
+              <Plus className="h-4 w-4 mr-2" />
+              Generate Report
+            </Button>
+          ) : undefined
         }
       />
 
-      <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-        <Info className="h-4 w-4 mt-0.5 shrink-0 text-blue-600" />
-        <p>Only samples with approved test results are eligible for final reporting</p>
-      </div>
-
       <Card>
         <CardContent className="pt-6 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full lg:w-auto">
-              <TabsList className="flex flex-wrap h-auto">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <Tabs
+              value={activeTab}
+              onValueChange={(val) => {
+                setActiveTab(val);
+                setPage(1);
+              }}
+            >
+              <TabsList className="flex-wrap h-auto">
                 {STATUS_TABS.map((tab) => (
                   <TabsTrigger key={tab.value} value={tab.value}>
                     {tab.label}
@@ -251,29 +226,36 @@ export function ReportList() {
               </TabsList>
             </Tabs>
 
-            <div className="relative w-full lg:w-72">
+            <div className="relative w-full md:w-72">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Search report code, sample, product..."
+                placeholder="Search report #, title, sample..."
                 value={search}
-                onChange={(e) => handleSearchChange(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
                 className="pl-9"
               />
             </div>
           </div>
 
+          {error && (
+            <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              {error}
+            </div>
+          )}
+
           {loading ? (
-            <div className="flex items-center justify-center py-12 text-muted-foreground">
+            <div className="flex items-center justify-center py-16 text-muted-foreground">
               <Loader2 className="h-6 w-6 animate-spin mr-2" />
               Loading laboratory reports...
             </div>
           ) : reports.length === 0 ? (
             <EmptyState
               icon={FileText}
-              title="No reports found"
-              description="No laboratory reports match your current filter or search criteria."
-              actionLabel="Generate Report"
-              onAction={handleOpenDialog}
+              title="No laboratory reports found"
+              description="Try adjusting your search or status filter, or generate a new report from approved test results."
             />
           ) : (
             <>
@@ -283,49 +265,79 @@ export function ReportList() {
                     <TableRow>
                       <TableHead>Report Code</TableHead>
                       <TableHead>Title</TableHead>
-                      <TableHead>Sample Code</TableHead>
-                      <TableHead>Product</TableHead>
-                      <TableHead>Material Type</TableHead>
+                      <TableHead>Sample / Product</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Created By</TableHead>
-                      <TableHead>Created Date</TableHead>
+                      <TableHead>Approved By</TableHead>
+                      <TableHead>Date</TableHead>
                       <TableHead className="text-right">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {reports.map((report) => (
-                      <TableRow key={report.id}>
-                        <TableCell className="font-medium font-mono text-sm">
-                          {report.reportCode}
-                        </TableCell>
-                        <TableCell className="max-w-[220px] truncate" title={report.title}>
-                          {report.title}
-                        </TableCell>
-                        <TableCell className="font-mono text-sm">{report.sampleCode}</TableCell>
-                        <TableCell>{report.productName}</TableCell>
-                        <TableCell>{formatStatus(report.materialType)}</TableCell>
-                        <TableCell>
-                          <StatusBadge status={report.status} />
-                        </TableCell>
-                        <TableCell>{report.createdBy}</TableCell>
-                        <TableCell>{formatDate(report.createdAt)}</TableCell>
-                        <TableCell className="text-right">
-                          <Button variant="ghost" size="sm" asChild>
-                            <Link to={`/reports/${report.id}`}>
-                              <Eye className="h-4 w-4 mr-1" />
-                              View
+                    {reports.map((report) => {
+                      const firstSample = report.results?.[0];
+                      return (
+                        <TableRow key={report.id}>
+                          <TableCell className="font-mono font-medium whitespace-nowrap">
+                            <Link
+                              to={`/reports/${report.id}`}
+                              className="text-navy-700 hover:underline"
+                            >
+                              {report.reportNumber}
                             </Link>
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                          </TableCell>
+                          <TableCell className="max-w-[240px] truncate font-medium">
+                            {report.title}
+                          </TableCell>
+                          <TableCell className="text-sm">
+                            {firstSample ? (
+                              <div>
+                                <span className="font-mono text-xs">{firstSample.sampleCode}</span>
+                                <p className="text-xs text-muted-foreground truncate max-w-[180px]">
+                                  {firstSample.productName}
+                                </p>
+                              </div>
+                            ) : (
+                              '—'
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <StatusBadge status={report.status} />
+                          </TableCell>
+                          <TableCell>{report.createdBy || '—'}</TableCell>
+                          <TableCell>{report.approvedBy || '—'}</TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            {formatDate(report.approvedAt || report.createdAt || '')}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              <Button variant="ghost" size="icon" asChild title="View Report">
+                                <Link to={`/reports/${report.id}`}>
+                                  <Eye className="h-4 w-4" />
+                                </Link>
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                title="Download PDF"
+                                onClick={() =>
+                                  reportService.downloadPdf(report.id, `${report.reportNumber}.pdf`)
+                                }
+                              >
+                                <Download className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </div>
 
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
                 <p className="text-sm text-muted-foreground">
-                  Showing {reports.length} of {totalItems} reports (Page {page} of {totalPages})
+                  Showing {reports.length} of {totalItems} reports
                 </p>
                 <div className="flex items-center gap-2">
                   <Button
@@ -337,6 +349,9 @@ export function ReportList() {
                     <ChevronLeft className="h-4 w-4 mr-1" />
                     Previous
                   </Button>
+                  <span className="text-sm text-muted-foreground px-2">
+                    Page {page} of {totalPages}
+                  </span>
                   <Button
                     variant="outline"
                     size="sm"
@@ -354,71 +369,73 @@ export function ReportList() {
       </Card>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-[500px]">
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle>Generate Laboratory Report</DialogTitle>
+            <DialogTitle>Generate Laboratory Report (CoA)</DialogTitle>
             <DialogDescription>
-              Create a new laboratory analysis report from an existing sample record.
+              Select a sample with approved test results to generate an official report.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleGenerateReport} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="report-sample">Sample</Label>
+          <form onSubmit={handleGenerateSubmit} className="space-y-4">
+            {formError && (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {formError}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label>Sample (with Approved Results) *</Label>
               <Select
                 value={selectedSampleId}
-                onValueChange={handleSampleChange}
-                disabled={samplesLoading}
+                onValueChange={handleSampleSelect}
+                disabled={resultsLoading}
               >
-                <SelectTrigger id="report-sample">
+                <SelectTrigger>
                   <SelectValue
-                    placeholder={samplesLoading ? 'Loading samples...' : 'Select a sample'}
+                    placeholder={
+                      resultsLoading
+                        ? 'Loading approved results...'
+                        : approvedSampleGroups.length === 0
+                          ? 'No approved test results available'
+                          : 'Select sample'
+                    }
                   />
                 </SelectTrigger>
                 <SelectContent>
-                  {samples.map((sample) => (
-                    <SelectItem key={sample.id} value={sample.id}>
-                      {sample.sampleCode} — {sample.productName} ({formatStatus(sample.status)})
+                  {approvedSampleGroups.map((g) => (
+                    <SelectItem key={g.sampleId} value={g.sampleId}>
+                      {g.sampleCode} — {g.productName} ({g.results.length} approved test)
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="report-title">Report Title</Label>
+            <div className="space-y-1.5">
+              <Label>Report Title *</Label>
               <Input
-                id="report-title"
-                placeholder="e.g., Certificate of Analysis - Frozen Shrimp"
+                required
+                placeholder="e.g., Certificate of Analysis — Black Tiger Shrimp"
                 value={reportTitle}
                 onChange={(e) => setReportTitle(e.target.value)}
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="report-notes">Notes</Label>
+            <div className="space-y-1.5">
+              <Label>Notes (Optional)</Label>
               <Textarea
-                id="report-notes"
-                placeholder="Optional remarks or analytical summary notes..."
-                rows={3}
+                rows={2}
+                placeholder="Summary remarks or QA disposition notes..."
                 value={reportNotes}
                 onChange={(e) => setReportNotes(e.target.value)}
               />
             </div>
 
-            {formError && (
-              <p className="text-sm text-destructive">{formError}</p>
-            )}
-
             <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setDialogOpen(false)}
-                disabled={submitting}
-              >
+              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={submitting}>
+              <Button type="submit" disabled={submitting || approvedSampleGroups.length === 0}>
                 {submitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                 Generate Report
               </Button>

@@ -22,6 +22,7 @@ class StoreMaintenanceRequest extends FormRequest
             'performed_at' => ['nullable', 'date'],
             'cost' => ['nullable', 'numeric', 'min:0'],
             'status' => ['required', 'in:scheduled,in_progress,completed'],
+            'attachment' => ['nullable', 'file', 'mimes:pdf', 'max:5120'],
         ];
     }
 }

@@ -21,8 +21,24 @@ class ReportController extends Controller
     {
         $this->authorize('viewAny', LaboratoryReport::class);
 
-        $reports = LaboratoryReport::with(['creator', 'reviewer', 'approver'])
+        $reports = LaboratoryReport::with([
+            'creator',
+            'reviewer',
+            'approver',
+            'reportSamples.sample.product',
+            'reportSamples.sample.materialType',
+            'reportSamples.testResult.testParameter',
+            'reportSamples.testResult.testMethod',
+        ])
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
+            ->when($request->filled('search'), function ($q) use ($request) {
+                $s = $request->string('search');
+                $q->where(function ($sub) use ($s) {
+                    $sub->where('report_code', 'like', "%{$s}%")
+                        ->orWhere('title', 'like', "%{$s}%")
+                        ->orWhereHas('reportSamples.sample', fn ($sq) => $sq->where('sample_code', 'like', "%{$s}%"));
+                });
+            })
             ->latest('id')
             ->paginate($request->integer('per_page', 15));
 

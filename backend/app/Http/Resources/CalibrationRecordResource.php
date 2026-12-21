@@ -20,6 +20,15 @@ class CalibrationRecordResource extends JsonResource
             'result' => $this->result,
             'status' => $this->status,
             'notes' => $this->notes,
+            'attachment' => $this->whenLoaded('attachments', function () {
+                $att = $this->attachments->sortByDesc('id')->first();
+                return $att ? [
+                    'id' => (string) $att->id,
+                    'fileName' => $att->file_name,
+                    'mimeType' => $att->mime_type,
+                    'fileSize' => $att->file_size,
+                ] : null;
+            }),
         ];
     }
 }

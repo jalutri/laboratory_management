@@ -58,11 +58,18 @@ export interface ApiTestParameter {
   method?: ApiTestMethod;
 }
 
+export interface ApiEquipmentCategory {
+  id: number;
+  code: string;
+  name: string;
+}
+
 export interface MasterDataBundle {
   materialTypes: ApiMaterialType[];
   products: ApiProduct[];
   suppliers: ApiSupplier[];
   units: ApiUnit[];
+  equipmentCategories?: ApiEquipmentCategory[];
   testCategories?: ApiTestCategory[];
   testMethods?: ApiTestMethod[];
   testParameters?: ApiTestParameter[];

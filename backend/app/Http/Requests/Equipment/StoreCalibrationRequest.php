@@ -22,6 +22,7 @@ class StoreCalibrationRequest extends FormRequest
             'certificate_number' => ['nullable', 'string', 'max:80'],
             'result' => ['required', 'in:pass,fail,conditional'],
             'notes' => ['nullable', 'string'],
+            'attachment' => ['nullable', 'file', 'mimes:pdf', 'max:5120'],
         ];
     }
 }
