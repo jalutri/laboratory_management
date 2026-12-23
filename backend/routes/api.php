@@ -94,13 +94,17 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/users', [UserController::class, 'store']);
     Route::put('/users/{user}', [UserController::class, 'update']);
     Route::get('/roles', [UserController::class, 'roles']);
+    Route::put('/roles/{role}/permissions', [UserController::class, 'updateRolePermissions']);
     Route::get('/permissions', [UserController::class, 'permissions']);
 
     Route::get('/dashboard', [SystemController::class, 'dashboard']);
     Route::get('/notifications', [SystemController::class, 'notifications']);
+    Route::post('/notifications/send', [SystemController::class, 'sendNotification']);
     Route::patch('/notifications/{id}/read', [SystemController::class, 'markNotificationRead']);
     Route::post('/notifications/mark-all-read', [SystemController::class, 'markAllNotificationsRead']);
     Route::get('/audit-logs', [SystemController::class, 'auditLogs']);
+    Route::get('/audit-logs/export', [SystemController::class, 'exportAuditLogs']);
+    Route::get('/audit-logs/{auditLog}', [SystemController::class, 'showAuditLog']);
     Route::get('/master-data', [SystemController::class, 'masterData']);
     Route::post('/master-data/specifications', [SystemController::class, 'storeSpecificationVersion']);
 });

@@ -56,24 +56,22 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [selectedRole, setSelectedRole] = useState<UserRole | null>(null);
 
-  const fromPath =
-    (location.state as { from?: string; expired?: boolean } | null)?.from || '/dashboard';
   const isExpiredRedirect =
     sessionStatus === 'expired' ||
     Boolean((location.state as { expired?: boolean } | null)?.expired);
 
   useEffect(() => {
     if (isAuthenticated) {
-      navigate(fromPath, { replace: true });
+      navigate('/dashboard', { replace: true });
     }
-  }, [isAuthenticated, fromPath, navigate]);
+  }, [isAuthenticated, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) return;
     const result = await loginWithCredentials(email, password);
     if (result.success) {
-      navigate(fromPath, { replace: true });
+      navigate('/dashboard', { replace: true });
     }
   };
 

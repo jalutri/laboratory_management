@@ -34,9 +34,9 @@ export const userService = {
 
   getRoles: () => api.get<ApiResponse<Role[]>>('/roles'),
 
-  updateRolePermissions: (roleId: string, permissionIds: string[]) =>
+  updateRolePermissions: (roleId: string, permissions: string[]) =>
     api.put<ApiResponse<Role>>(`/roles/${roleId}/permissions`, {
-      permissionIds,
+      permissions,
     }),
 };
 

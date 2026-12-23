@@ -54,17 +54,19 @@ export default function MasterDataManagement() {
       .finally(() => setLoading(false));
   }, []);
 
-  if (!hasPermission('master_data.manage')) {
+  if (!hasPermission('master_data.view')) {
     return (
       <Card className="p-8 text-center">
         <ShieldAlert className="mx-auto mb-3 h-10 w-10 text-red-500" />
         <h2 className="text-lg font-semibold">Access Denied</h2>
         <p className="text-sm text-muted-foreground">
-          You do not have permission to manage Master Data.
+          You do not have permission to view Master Data.
         </p>
       </Card>
     );
   }
+
+  const canManage = hasPermission('master_data.manage');
 
   const filtered = items.filter((i) => i.category === category);
 
@@ -96,9 +98,11 @@ export default function MasterDataManagement() {
         title="Master Data Management"
         description="Configure reference tables for products, units, test methods, suppliers, and equipment"
         actions={
-          <Button onClick={() => setDialogOpen(true)} className="bg-navy-800 hover:bg-navy-700">
-            <Plus className="mr-2 h-4 w-4" /> Add Item
-          </Button>
+          canManage ? (
+            <Button onClick={() => setDialogOpen(true)} className="bg-navy-800 hover:bg-navy-700">
+              <Plus className="mr-2 h-4 w-4" /> Add Item
+            </Button>
+          ) : undefined
         }
       />
 
@@ -125,13 +129,13 @@ export default function MasterDataManagement() {
                   <TableHead>Description</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Order</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
+                  {canManage && <TableHead className="text-right">Actions</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filtered.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                    <TableCell colSpan={canManage ? 6 : 5} className="py-8 text-center text-muted-foreground">
                       No items in this category yet.
                     </TableCell>
                   </TableRow>
@@ -151,11 +155,13 @@ export default function MasterDataManagement() {
                         </span>
                       </TableCell>
                       <TableCell>{item.sortOrder}</TableCell>
-                      <TableCell className="text-right">
-                        <Button variant="ghost" size="sm" onClick={() => handleDelete(item.id)}>
-                          <Trash2 className="h-4 w-4 text-red-600" />
-                        </Button>
-                      </TableCell>
+                      {canManage && (
+                        <TableCell className="text-right">
+                          <Button variant="ghost" size="sm" onClick={() => handleDelete(item.id)}>
+                            <Trash2 className="h-4 w-4 text-red-600" />
+                          </Button>
+                        </TableCell>
+                      )}
                     </TableRow>
                   ))
                 )}

@@ -27,6 +27,7 @@ interface NavChild {
   label: string;
   path: string;
   end?: boolean;
+  permission?: string;
 }
 
 interface NavItem {
@@ -35,6 +36,7 @@ interface NavItem {
   icon: LucideIcon;
   children?: NavChild[];
   alsoMatch?: string[];
+  permission?: string;
 }
 
 interface NavGroup {
@@ -57,15 +59,17 @@ const navGroups: NavGroup[] = [
         label: 'Samples',
         path: '/samples',
         icon: Package,
+        permission: 'samples.view',
         children: [
           { label: 'Sample List', path: '/samples', end: true },
-          { label: 'Register Sample', path: '/samples/register' },
+          { label: 'Register Sample', path: '/samples/register', permission: 'samples.create' },
         ],
       },
       {
         label: 'Testing',
         path: '/testing',
         icon: Microscope,
+        permission: 'testing.view',
         children: [
           { label: 'Overview', path: '/testing', end: true },
           { label: 'Microbiology', path: '/testing/microbiology' },
@@ -76,6 +80,7 @@ const navGroups: NavGroup[] = [
         label: 'Approvals',
         path: '/approvals',
         icon: ClipboardCheck,
+        permission: 'approvals.view',
         children: [
           { label: 'Pending Review', path: '/approvals', end: true },
           { label: 'History', path: '/approvals/history' },
@@ -85,12 +90,12 @@ const navGroups: NavGroup[] = [
   },
   {
     title: 'MANAGEMENT',
-    roles: ['supervisor', 'manager', 'admin', 'viewer'],
     items: [
       {
         label: 'Equipment',
         path: '/equipment',
         icon: Wrench,
+        permission: 'equipment.view',
         children: [
           { label: 'Inventory', path: '/equipment', end: true },
           { label: 'Calibration', path: '/equipment/calibration' },
@@ -101,6 +106,7 @@ const navGroups: NavGroup[] = [
         label: 'Reports',
         path: '/reports',
         icon: FileText,
+        permission: 'reports.view',
         children: [
           { label: 'Reports List', path: '/reports', end: true },
           { label: 'Archive', path: '/reports/archive' },
@@ -110,32 +116,36 @@ const navGroups: NavGroup[] = [
   },
   {
     title: 'SYSTEM',
-    roles: ['admin'],
     items: [
       {
         label: 'Users',
         path: '/admin/users',
         icon: Users,
+        permission: 'users.view',
       },
       {
         label: 'Roles',
         path: '/admin/roles',
         icon: Shield,
+        permission: 'roles.manage',
       },
       {
         label: 'Master Data',
         path: '/admin/master-data',
         icon: Database,
+        permission: 'master_data.view',
       },
       {
         label: 'Audit Log',
         path: '/admin/audit-log',
         icon: Activity,
+        permission: 'audit.view',
       },
       {
         label: 'Notifications',
         path: '/admin/notifications',
         icon: Bell,
+        permission: 'users.view',
       },
     ],
   },
@@ -154,7 +164,7 @@ function isItemActive(item: NavItem, pathname: string): boolean {
 }
 
 export default function Sidebar() {
-  const { currentRole } = useRole();
+  const { currentRole, hasPermission } = useRole();
   const { isOpen, close } = useSidebar();
   const location = useLocation();
 
@@ -199,9 +209,20 @@ export default function Sidebar() {
     }
   };
 
-  const visibleGroups = navGroups.filter(
-    (group) => !group.roles || group.roles.includes(currentRole)
-  );
+  const visibleGroups = navGroups
+    .filter((group) => !group.roles || group.roles.includes(currentRole))
+    .map((group) => ({
+      ...group,
+      items: group.items
+        .filter((item) => !item.permission || hasPermission(item.permission))
+        .map((item) => ({
+          ...item,
+          children: item.children?.filter(
+            (child) => !child.permission || hasPermission(child.permission)
+          ),
+        })),
+    }))
+    .filter((group) => group.items.length > 0);
 
   return (
     <>

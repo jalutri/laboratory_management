@@ -10,6 +10,7 @@ use App\Models\CalibrationRecord;
 use App\Models\CalibrationSchedule;
 use App\Models\Equipment;
 use App\Models\MaintenanceRecord;
+use App\Services\AuditLogService;
 use App\Services\EquipmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -61,7 +62,7 @@ class CalibrationController extends Controller
         ], 201);
     }
 
-    public function update(Request $request, CalibrationRecord $calibration): JsonResponse
+    public function update(Request $request, CalibrationRecord $calibration, AuditLogService $auditLogService): JsonResponse
     {
         $this->authorize('update', $calibration->equipment);
 
@@ -76,11 +77,22 @@ class CalibrationController extends Controller
             'attachment' => ['nullable', 'file', 'mimes:pdf', 'max:5120'],
         ]);
 
+        $previous = $calibration->only(['equipment_id', 'calibration_date', 'next_due_date', 'performed_by', 'result']);
         $updated = $this->equipmentService->updateCalibration(
             $calibration,
             $validated,
             $request->user(),
             $request->file('attachment')
+        );
+
+        $auditLogService->record(
+            $request->user(),
+            'Equipment',
+            'update_calibration',
+            "Updated calibration record #{$calibration->id}.",
+            $updated,
+            $previous,
+            $updated->only(['equipment_id', 'calibration_date', 'next_due_date', 'performed_by', 'result'])
         );
 
         return response()->json([
@@ -90,11 +102,23 @@ class CalibrationController extends Controller
         ]);
     }
 
-    public function destroy(Request $request, CalibrationRecord $calibration): JsonResponse
+    public function destroy(Request $request, CalibrationRecord $calibration, AuditLogService $auditLogService): JsonResponse
     {
         $this->authorize('delete', $calibration->equipment);
 
+        $previous = $calibration->only(['equipment_id', 'calibration_date', 'next_due_date', 'result']);
+        $calibrationId = $calibration->id;
         $this->equipmentService->deleteCalibration($calibration, $request->user());
+
+        $auditLogService->record(
+            $request->user(),
+            'Equipment',
+            'delete_calibration',
+            "Deleted calibration record #{$calibrationId}.",
+            null,
+            $previous,
+            null
+        );
 
         return response()->json([
             'success' => true,

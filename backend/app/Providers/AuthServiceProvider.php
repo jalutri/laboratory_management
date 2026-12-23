@@ -30,7 +30,12 @@ class AuthServiceProvider extends ServiceProvider
 
         Gate::define('manage-users', fn (User $user) => $user->hasPermission('users.manage'));
         Gate::define('manage-roles', fn (User $user) => $user->hasPermission('roles.manage'));
+        Gate::define('view-master-data', fn (User $user) => $user->hasPermission('master_data.view')
+            || $user->hasPermission('samples.create')
+            || $user->hasPermission('testing.create')
+            || $user->hasPermission('equipment.manage'));
         Gate::define('manage-master-data', fn (User $user) => $user->hasPermission('master_data.manage'));
         Gate::define('view-audit-logs', fn (User $user) => $user->hasPermission('audit.view'));
+        Gate::define('send-notifications', fn (User $user) => $user->hasPermission('notifications.send'));
     }
 }
