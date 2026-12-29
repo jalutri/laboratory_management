@@ -22,6 +22,9 @@ export interface ApiSupplier {
   code: string;
   name: string;
   contact_person?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  is_active?: boolean;
 }
 
 export interface ApiUnit {
@@ -30,6 +33,7 @@ export interface ApiUnit {
   name: string;
   symbol: string;
   category: string;
+  is_active?: boolean;
 }
 
 export interface ApiTestCategory {
@@ -64,6 +68,38 @@ export interface ApiEquipmentCategory {
   name: string;
 }
 
+export interface ApiSpecification {
+  id: number;
+  test_parameter_id: number;
+  material_type_id?: number | null;
+  product_id?: number | null;
+  min_value?: number | null;
+  max_value?: number | null;
+  expected_text?: string | null;
+  standard_label: string;
+  version: number;
+  effective_from?: string | null;
+  effective_to?: string | null;
+  source_reference?: string | null;
+  is_active: boolean;
+  parameter?: ApiTestParameter;
+  material_type?: ApiMaterialType | null;
+  product?: ApiProduct | null;
+}
+
+export interface CreateSpecificationPayload {
+  test_parameter_id: number;
+  material_type_id?: number | null;
+  product_id?: number | null;
+  min_value?: number | null;
+  max_value?: number | null;
+  expected_text?: string | null;
+  standard_label: string;
+  effective_from: string;
+  effective_to?: string | null;
+  source_reference: string;
+}
+
 export interface MasterDataBundle {
   materialTypes: ApiMaterialType[];
   products: ApiProduct[];
@@ -73,10 +109,13 @@ export interface MasterDataBundle {
   testCategories?: ApiTestCategory[];
   testMethods?: ApiTestMethod[];
   testParameters?: ApiTestParameter[];
+  specifications?: ApiSpecification[];
 }
 
 export const masterDataService = {
   getBundle: () => api.get<ApiResponse<MasterDataBundle>>('/master-data'),
+  createSpecification: (data: CreateSpecificationPayload) =>
+    api.post<ApiResponse<ApiSpecification>>('/master-data/specifications', data),
 };
 
 export default masterDataService;

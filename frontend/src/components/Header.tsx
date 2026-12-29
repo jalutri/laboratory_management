@@ -146,46 +146,14 @@ export function Header() {
           </button>
         </NotificationPanel>
 
-        {/* Role Switcher Dropdown */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-xs sm:text-sm font-medium text-navy-800 transition-colors focus:outline-none focus:ring-2 focus:ring-teal-500/40"
-            >
-              <Shield className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-              <span className="capitalize">{currentRoleLabel}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">
-              Switch Demo Role
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {roles.map((role) => {
-              const isSelected = currentRole === role.value;
-              return (
-                <DropdownMenuItem
-                  key={role.value}
-                  onClick={() => switchRole(role.value)}
-                  className={cn(
-                    'flex items-center justify-between cursor-pointer py-2',
-                    isSelected && 'bg-teal-50 text-teal-800'
-                  )}
-                >
-                  <div>
-                    <div className="text-sm font-medium">{role.label}</div>
-                    <div className="text-[11px] text-muted-foreground">
-                      {role.description}
-                    </div>
-                  </div>
-                  {isSelected && <Check className="w-4 h-4 text-teal-600 shrink-0" />}
-                </DropdownMenuItem>
-              );
-            })}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {/* Active Role Badge (bound to authenticated backend user) */}
+        <div
+          className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-lg border border-gray-200 bg-gray-50 text-xs sm:text-sm font-medium text-navy-800"
+          title="Active role from authenticated session"
+        >
+          <Shield className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+          <span className="capitalize">{currentRoleLabel}</span>
+        </div>
 
         {/* User Avatar & SSO Session Menu */}
         <DropdownMenu>

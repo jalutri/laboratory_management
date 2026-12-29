@@ -71,7 +71,7 @@ export default function AppRoutes() {
           <Route element={<ProtectedRoute requiredPermission="roles.manage" />}>
             <Route path="/admin/roles" element={<RoleManagement />} />
           </Route>
-          <Route element={<ProtectedRoute requiredPermission="master_data.view" />}>
+          <Route element={<ProtectedRoute requiredPermission="master_data.manage" />}>
             <Route path="/admin/master-data" element={<MasterDataManagement />} />
           </Route>
           <Route element={<ProtectedRoute requiredPermission="audit.view" />}>

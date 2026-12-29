@@ -5,16 +5,13 @@ import {
   Check,
   Eye,
   EyeOff,
-  FlaskConical,
   Loader2,
   Lock,
-  LogIn,
   Mail,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { MOCK_LIMS_USERS } from '@/services/ssoService';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
@@ -56,22 +53,24 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [selectedRole, setSelectedRole] = useState<UserRole | null>(null);
 
+  const fromPath =
+    (location.state as { from?: string; expired?: boolean } | null)?.from || '/dashboard';
   const isExpiredRedirect =
     sessionStatus === 'expired' ||
     Boolean((location.state as { expired?: boolean } | null)?.expired);
 
   useEffect(() => {
     if (isAuthenticated) {
-      navigate('/dashboard', { replace: true });
+      navigate(fromPath, { replace: true });
     }
-  }, [isAuthenticated, navigate]);
+  }, [isAuthenticated, fromPath, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) return;
     const result = await loginWithCredentials(email, password);
     if (result.success) {
-      navigate('/dashboard', { replace: true });
+      navigate(fromPath, { replace: true });
     }
   };
 
@@ -84,29 +83,40 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-slate-900 flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-5">
-        {/* Brand Header */}
-        <div className="text-center text-white space-y-2">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-teal-500/20 text-teal-400 ring-1 ring-teal-400/30">
-            <FlaskConical className="h-7 w-7" />
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight">LIMS BMI</h1>
-          <p className="text-sm text-navy-200">
-            PT Bumi Menara Internusa — QA/QC Laboratory Information Management System
-          </p>
+    <div className="min-h-screen bg-navy-900 flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-5xl rounded-xl bg-white shadow-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+        {/* Left Column: Laboratory Illustration */}
+        <div className="hidden lg:flex lg:col-span-6 bg-white items-center justify-center p-8 border-r border-slate-100">
+          <img
+            src="/images/lab-illustration.jpg"
+            alt="QA/QC Laboratory Illustration"
+            className="w-full max-w-md h-auto object-contain select-none"
+          />
         </div>
 
-        {/* Main Login Card */}
-        <Card className="border-0 shadow-2xl">
-          <CardHeader className="space-y-1 text-center pb-4">
-            <CardTitle className="text-xl text-navy-800">Sign In</CardTitle>
-            <CardDescription>
-              Enter your LIMS email and password to access your account
-            </CardDescription>
-          </CardHeader>
+        {/* Right Column: Corporate Login Form */}
+        <div className="lg:col-span-6 p-6 sm:p-8 lg:p-10 flex flex-col justify-between space-y-6">
+          <div className="space-y-5">
+            {/* Corporate Brand Header */}
+            <div className="flex items-start gap-4">
+              <img
+                src="/images/bmi-logo.png"
+                alt="PT Bumi Menara Internusa"
+                className="h-14 w-auto object-contain shrink-0"
+              />
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-lg font-bold text-navy-900 leading-snug">
+                  QA/QC Laboratory Information Management System
+                </h1>
+                <p className="text-sm font-medium text-slate-700 mt-0.5">
+                  Login to your account
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Please enter your Email and Password
+                </p>
+              </div>
+            </div>
 
-          <CardContent className="space-y-5">
             {(authError || isExpiredRedirect) && (
               <div
                 role="alert"
@@ -156,7 +166,7 @@ export default function Login() {
                       setSelectedRole(null);
                     }}
                     disabled={isAuthenticating}
-                    className="pl-9"
+                    className="pl-9 h-10"
                   />
                 </div>
               </div>
@@ -172,11 +182,11 @@ export default function Login() {
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     required
-                    placeholder="Enter your password"
+                    placeholder="Password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     disabled={isAuthenticating}
-                    className="pl-9 pr-9"
+                    className="pl-9 pr-9 h-10"
                   />
                   <button
                     type="button"
@@ -193,33 +203,30 @@ export default function Login() {
                 type="submit"
                 size="lg"
                 disabled={isAuthenticating || !email.trim() || !password}
-                className="w-full bg-navy-800 hover:bg-navy-700 text-white h-11 text-sm font-semibold shadow-sm"
+                className="w-full bg-emerald-500 hover:bg-emerald-600 text-white h-10 text-sm font-semibold shadow-sm"
               >
                 {isAuthenticating ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Signing in...
+                    Logging in...
                   </>
                 ) : (
-                  <>
-                    <LogIn className="mr-2 h-4 w-4 text-teal-400" />
-                    Sign In
-                  </>
+                  'Login'
                 )}
               </Button>
             </form>
 
             {/* Quick-Fill Demo Accounts */}
-            <div className="space-y-2 pt-2 border-t border-slate-100">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-muted-foreground">
+            <div className="space-y-2 pt-3 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-medium text-muted-foreground">
                   Demo Accounts (click to auto-fill)
                 </p>
                 <span className="text-[11px] text-muted-foreground">
                   Password: <code className="font-mono text-gray-700">Password123!</code>
                 </span>
               </div>
-              <div className="space-y-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 {ROLE_OPTIONS.map((roleOpt) => {
                   const user = MOCK_LIMS_USERS[roleOpt.value];
                   const isSelected = selectedRole === roleOpt.value;
@@ -230,16 +237,16 @@ export default function Login() {
                       disabled={isAuthenticating}
                       onClick={() => handleQuickFill(roleOpt.value)}
                       className={cn(
-                        'w-full flex items-center justify-between gap-3 rounded-lg border p-2 text-left transition-all',
+                        'w-full flex items-center justify-between gap-2 rounded-lg border p-2 text-left transition-all',
                         isSelected
-                          ? 'border-teal-500 bg-teal-50/60 ring-1 ring-teal-500/30'
+                          ? 'border-emerald-500 bg-emerald-50/60 ring-1 ring-emerald-500/30'
                           : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
                       )}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
                         <div
                           className={cn(
-                            'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
+                            'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
                             isSelected
                               ? 'bg-navy-800 text-white'
                               : 'bg-slate-100 text-navy-800'
@@ -248,29 +255,28 @@ export default function Login() {
                           {getInitials(user.name)}
                         </div>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-medium text-gray-900 truncate">
-                              {user.name}
-                            </span>
-                            <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-navy-50 text-navy-700 border border-navy-200/70">
-                              {roleOpt.label}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-muted-foreground truncate">
-                            {user.email} • {roleOpt.scope}
+                          <p className="text-xs font-medium text-gray-900 truncate">
+                            {roleOpt.label}
+                          </p>
+                          <p className="text-[10px] text-muted-foreground truncate">
+                            {user.email}
                           </p>
                         </div>
                       </div>
                       {isSelected && (
-                        <Check className="h-4 w-4 shrink-0 text-teal-600" />
+                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                       )}
                     </button>
                   );
                 })}
               </div>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+
+          <p className="text-center text-xs text-slate-500 pt-2">
+            © 2026 <span className="font-semibold text-navy-800">PT. BUMI MENARA INTERNUSA</span>
+          </p>
+        </div>
       </div>
     </div>
   );

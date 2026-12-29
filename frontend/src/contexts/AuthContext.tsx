@@ -128,6 +128,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  // Listen for 401 unauthorized events from Axios interceptor
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      setAuthenticatedUser(null);
+      setSsoIdentity(null);
+      setSessionExpiresAt(null);
+      setSessionStatus('expired');
+      setAuthError('Your session has expired or is invalid. Please sign in again.');
+    };
+
+    window.addEventListener('lims:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('lims:unauthorized', handleUnauthorized);
+  }, []);
+
   // Periodically check session expiration while authenticated
   useEffect(() => {
     if (sessionStatus !== 'authenticated' || !sessionExpiresAt) return;

@@ -106,13 +106,11 @@ export function NotificationPanel({
     if (!notification.isRead) {
       try {
         await notificationService.markAsRead(notification.id);
-        setNotifications((prev) => {
-          const updated = prev.map((n) =>
-            n.id === notification.id ? { ...n, isRead: true } : n
-          );
-          onUnreadCountChange?.(updated.filter((n) => !n.isRead).length);
-          return updated;
-        });
+        const updated = notifications.map((n) =>
+          n.id === notification.id ? { ...n, isRead: true } : n
+        );
+        setNotifications(updated);
+        onUnreadCountChange?.(updated.filter((n) => !n.isRead).length);
       } catch {
         // Ignore error on optimistic mark read
       }

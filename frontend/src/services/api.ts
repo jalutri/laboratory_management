@@ -16,6 +16,8 @@ api.interceptors.response.use(
   (error) => {
     if (error.response?.status === 401) {
       localStorage.removeItem('auth_token');
+      sessionStorage.removeItem('lims_bmi_sso_session');
+      window.dispatchEvent(new CustomEvent('lims:unauthorized'));
     }
     return Promise.reject(error);
   }

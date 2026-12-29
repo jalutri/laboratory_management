@@ -133,7 +133,7 @@ const navGroups: NavGroup[] = [
         label: 'Master Data',
         path: '/admin/master-data',
         icon: Database,
-        permission: 'master_data.view',
+        permission: 'master_data.manage',
       },
       {
         label: 'Audit Log',
