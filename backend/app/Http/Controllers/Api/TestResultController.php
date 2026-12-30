@@ -37,7 +37,24 @@ class TestResultController extends Controller
             'approvals.reviewer',
         ])
             ->when($request->filled('sample_id'), fn ($q) => $q->where('sample_id', $request->integer('sample_id')))
-            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
+            ->when($request->filled('status'), function ($q) use ($request) {
+                $status = (string) $request->string('status');
+                $statusMap = [
+                    'pending_supervisor' => [TestResult::STATUS_PENDING_SUPERVISOR],
+                    'pending_manager' => [TestResult::STATUS_PENDING_MANAGER],
+                    'returned' => [
+                        TestResult::STATUS_RETURNED_BY_SUPERVISOR,
+                        TestResult::STATUS_RETURNED_BY_MANAGER,
+                    ],
+                    'retest_requested' => [TestResult::STATUS_RETEST_REQUIRED],
+                ];
+
+                if (isset($statusMap[$status])) {
+                    $q->whereIn('status', $statusMap[$status]);
+                } else {
+                    $q->where('status', $status);
+                }
+            })
             ->when($request->filled('category'), fn ($q) => $q->whereHas('testParameter.category', fn ($cq) => $cq->where('code', $request->string('category'))))
             ->when($request->filled('search'), function ($q) use ($request) {
                 $s = $request->string('search');

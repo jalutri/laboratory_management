@@ -71,11 +71,19 @@ interface RawTestResult {
 function normalizeStatus(status: string): ApprovalStatus {
   switch (status) {
     case 'pending_supervisor':
+    case 'pending_supervisor_review':
+      return 'pending_supervisor';
     case 'pending_manager':
+    case 'pending_manager_approval':
+      return 'pending_manager';
     case 'approved':
-    case 'returned':
+      return 'approved';
     case 'rejected':
-      return status;
+      return 'rejected';
+    case 'returned':
+    case 'returned_by_supervisor':
+    case 'returned_by_manager':
+    case 'retest_required':
     case 'retest_requested':
       return 'returned';
     default:
@@ -126,14 +134,19 @@ function normalizeCategory(category?: string | null): TestCategory {
 function mapToTestStatus(status: string): TestStatus {
   switch (status) {
     case 'pending_supervisor':
+    case 'pending_supervisor_review':
       return 'completed';
     case 'pending_manager':
+    case 'pending_manager_approval':
       return 'reviewed';
     case 'approved':
       return 'approved';
     case 'rejected':
       return 'rejected';
     case 'returned':
+    case 'returned_by_supervisor':
+    case 'returned_by_manager':
+    case 'retest_required':
     case 'retest_requested':
       return 'retest';
     default:
