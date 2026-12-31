@@ -89,7 +89,10 @@ class AuthAndRbacTest extends TestCase
     public function test_seeded_relational_data_integrity(): void
     {
         $this->assertDatabaseCount('roles', 5);
-        $this->assertDatabaseCount('material_types', 3);
+        $this->assertDatabaseCount('material_types', 4);
+        $this->assertDatabaseCount('product_groups', 5);
+        $this->assertDatabaseCount('qc_frequency_rules', 4);
+        $this->assertDatabaseCount('qc_sampling_plans', 4);
         $this->assertDatabaseCount('samples', 2);
         $this->assertDatabaseCount('test_results', 2);
         $this->assertDatabaseCount('result_approvals', 2);

@@ -12,6 +12,7 @@ class DatabaseSeeder extends Seeder
             RoleAndPermissionSeeder::class,
             UserSeeder::class,
             MasterDataSeeder::class,
+            QualityStandardAndMasterUpgradeSeeder::class,
             SampleAndWorkflowSeeder::class,
         ]);
     }
